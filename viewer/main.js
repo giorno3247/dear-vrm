@@ -1485,48 +1485,83 @@ let pttHook = null;
 let pttHeld = false;
 let pttPressed = new Set();
 let pttCaptureSuspended = false;
+// Diagnostics go to debug.log: a stuck modifier (e.g. right Alt left
+// logically held after a hook re-arm) is otherwise untraceable. Only
+// hook lifecycle, target-key edges and held transitions are logged,
+// never every key event.
 function pttSend(down) {
   if (pttHeld === down) return;
   pttHeld = down;
+  debugLog('ptt held=' + down);
   if (win && !win.isDestroyed()) win.webContents.send('ptt:key', down);
 }
 ipcMain.on('ptt:capture', (event, active) => {
-  pttCaptureSuspended = !!active;
+  const suspended = !!active;
+  if (suspended !== pttCaptureSuspended) {
+    debugLog('ptt capture ' + (suspended ? 'suspended' : 'resumed'));
+  }
+  pttCaptureSuspended = suspended;
   if (pttCaptureSuspended) {
     pttPressed.clear();
     pttSend(false);
     // If the settings window closes mid-capture, do not stay suspended.
-    event.sender.once('destroyed', () => { pttCaptureSuspended = false; });
+    event.sender.once('destroyed', () => {
+      if (pttCaptureSuspended) debugLog('ptt capture resumed (settings window closed)');
+      pttCaptureSuspended = false;
+    });
   }
 });
 function setupPtt() {
-  if (pttHook) { try { pttHook.stop(); } catch {} pttHook = null; }
+  const codes = PttKeys.normalizePttKeys(settings.pttKeys, settings.pttKey);
+  debugLog('ptt setup enabled=' + !!settings.pttEnabled + ' keys=' + codes.join('+'));
+  if (pttHook) {
+    try { pttHook.stop(); debugLog('ptt hook stopped'); } catch (err) {
+      debugLog('ptt hook stop error: ' + (err && err.message));
+    }
+    pttHook = null;
+  }
   pttPressed.clear();
   pttSend(false);
   if (!settings.pttEnabled) return;
   try {
     const { uIOhook, UiohookKey } = require('uiohook-napi');
-    const keycodes = PttKeys.normalizePttKeys(settings.pttKeys, settings.pttKey)
-      .map((code) => UiohookKey[PttKeys.CODE_TO_UIOHOOK[code]])
-      .filter((keycode) => Number.isFinite(keycode));
-    if (!keycodes.length) return;
+    const nameByKeycode = new Map();
+    for (const code of codes) {
+      const keycode = UiohookKey[PttKeys.CODE_TO_UIOHOOK[code]];
+      if (Number.isFinite(keycode)) nameByKeycode.set(keycode, code);
+    }
+    const keycodes = [...nameByKeycode.keys()];
+    if (!keycodes.length) {
+      debugLog('ptt hook not started: no valid keycodes for keys=' + codes.join('+'));
+      return;
+    }
     const wanted = new Set(keycodes);
     uIOhook.removeAllListeners('keydown');
     uIOhook.removeAllListeners('keyup');
     uIOhook.on('keydown', (e) => {
       if (pttCaptureSuspended || !wanted.has(e.keycode)) return;
+      if (!pttPressed.has(e.keycode)) {
+        debugLog('ptt keydown ' + nameByKeycode.get(e.keycode)
+          + ' pressed=' + (pttPressed.size + 1) + '/' + wanted.size);
+      }
       pttPressed.add(e.keycode);
       if (pttPressed.size >= wanted.size) pttSend(true);
     });
     uIOhook.on('keyup', (e) => {
       if (!wanted.has(e.keycode)) return;
+      if (pttPressed.has(e.keycode)) {
+        debugLog('ptt keyup ' + nameByKeycode.get(e.keycode)
+          + ' pressed=' + (pttPressed.size - 1) + '/' + wanted.size);
+      }
       pttPressed.delete(e.keycode);
       if (pttPressed.size < wanted.size) pttSend(false);
     });
     uIOhook.start();
     pttHook = uIOhook;
+    debugLog('ptt hook started keys=' + codes.join('+'));
   } catch (err) {
     console.error('[ptt]', err);
+    debugLog('ptt hook error: ' + (err && err.message));
   }
 }
 
@@ -2318,5 +2353,10 @@ app.on('before-quit', () => {
   stopLaunchedIrodoriServer();
   stopVramSampler();
   if (gamePollTimer) clearInterval(gamePollTimer);
-  if (pttHook) { try { pttHook.stop(); } catch {} pttHook = null; }
+  if (pttHook) {
+    try { pttHook.stop(); debugLog('ptt hook stopped (quit)'); } catch (err) {
+      debugLog('ptt hook stop error (quit): ' + (err && err.message));
+    }
+    pttHook = null;
+  }
 });
