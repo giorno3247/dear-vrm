@@ -444,7 +444,9 @@ window.viewerConfig?.onSettingsChanged?.((s) => {
   if (s.gameModeActive && !wasGame) {
     idleVariantAction = null;
     idleVariantUntil = 0;
-    showBubble('ゲームモードです。静かにしていますね。');
+    showBubble(s.gameModeDetectedName
+      ? s.gameModeDetectedName + 'を検出したので、ゲームモードで静かにしていますね。'
+      : 'ゲームモードです。静かにしていますね。');
     updateMotion();
   }
   if (!s.gameModeActive && wasGame) {

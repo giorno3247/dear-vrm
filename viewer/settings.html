@@ -98,6 +98,7 @@
     <button type="button" id="game-pick">EXEを選ぶ…</button>
   </div>
 
+  <div class="check-row"><label><input type="checkbox" id="vram-detection"> VRAM使用量でも自動検知する</label></div>
   <div class="row">
     <div>
       <label for="vram-on">VRAMしきい値 ON（GB）</label>
@@ -108,7 +109,9 @@
       <input type="number" id="vram-off" min="0" step="0.5">
     </div>
   </div>
-  <p class="hint">他アプリのVRAM使用量がこの値を超えたらゲーム扱いにする想定です（VRAM検知はまだ未接続、値は保存されます）。</p>
+  <p class="hint">1つのアプリのVRAM使用量がONしきい値を超えたらゲーム扱いにします。OllamaとIrodori、デスクトップ描画やオーバーレイは除外されます。</p>
+  <label for="vram-exclusions">VRAM検知から除外するアプリ（1行に1つ）</label>
+  <textarea id="vram-exclusions" style="min-height:72px" placeholder="例: blender.exe" spellcheck="false"></textarea>
 </section>
 
 <section>

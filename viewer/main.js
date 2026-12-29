@@ -7,6 +7,7 @@ const os = require('os');
 const { spawn, execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 const PttKeys = require('./ptt-keys.js');
+const VramDetection = require('./vram-detection.js');
 const fileUrl = (f) => { try { return pathToFileURL(f).href; } catch { return 'file:///' + String(f).replace(/\\/g, '/'); } };
 
 // Soft custom dialog instead of the native message box (its look felt
@@ -271,10 +272,19 @@ const DEFAULT_SETTINGS = {
   pttKey: 'ctrlRight',
   // 'auto' (EXE/VRAM detection) | 'on' (forced) | 'off' (forced)
   gameMode: 'auto',
-  // VRAM thresholds for game detection (GB, other apps' usage).
-  // Detection by VRAM is not wired up yet; EXE detection is.
-  vramThresholdOnGB: 4,
-  vramThresholdOffGB: 2,
+  // VRAM detection: a single non-excluded process using at least
+  // vramThresholdOnGB of dedicated GPU memory counts as a game, until
+  // every eligible process drops below vramThresholdOffGB. Opt-in:
+  // off by default so nobody is surprised by a false trigger.
+  vramDetectionEnabled: false,
+  // Defaults from measured games (2026-12-30): Genshin ~1.8GB at the
+  // title screen, GGST ~2.5GB on heavy stages, so 2GB catches play
+  // while dwm (~1.2GB, always excluded) and browsers stay under.
+  vramThresholdOnGB: 2,
+  vramThresholdOffGB: 1,
+  // Extra exe names excluded from VRAM detection (Ollama, the Irodori
+  // python, Dear VRM itself, dwm and overlays are always excluded).
+  vramExclusions: [],
   // Registered games: [{ name, exe }] - exe is a file name like 'game.exe'.
   games: [],
   avatarVisible: true,
@@ -298,6 +308,8 @@ function loadSettings() {
     settings = { ...DEFAULT_SETTINGS, ...raw };
     if (!['ask', 'auto', 'never'].includes(settings.ollamaStartup)) settings.ollamaStartup = 'ask';
     if (!Array.isArray(settings.games)) settings.games = [];
+    settings.vramExclusions = VramDetection.normalizeExclusions(settings.vramExclusions);
+    settings.vramDetectionEnabled = settings.vramDetectionEnabled === true;
     // Migrate the legacy single right-modifier setting to the key list.
     settings.pttKeys = PttKeys.normalizePttKeys(
       Array.isArray(raw.pttKeys) ? raw.pttKeys : null, raw.pttKey);
@@ -316,7 +328,7 @@ function saveSettings() { try{fs.mkdirSync(path.dirname(SETTINGS_PATH),{recursiv
 }
 function publicSettings() {
   const { vroidTokenEnc, ...rest } = settings;
-  return { ...rest, vroidConnected: !!vroidTokenEnc, vroidEmbedded: !!embeddedVroidCredentials(), defaultSystemPrompt: DEFAULT_SYSTEM_PROMPT, gameModeActive };
+  return { ...rest, vroidConnected: !!vroidTokenEnc, vroidEmbedded: !!embeddedVroidCredentials(), defaultSystemPrompt: DEFAULT_SYSTEM_PROMPT, gameModeActive, gameModeDetectedName };
 }
 function applySettings(patch) {
   const pttChanged = (patch.pttEnabled !== undefined && patch.pttEnabled !== settings.pttEnabled)
@@ -358,6 +370,7 @@ function applySettings(patch) {
   }
   rebuildTrayMenu();
   updateGameMode();
+  syncVramMonitor(patch);
   // Only re-arm the global key hook when PTT settings actually change;
   // re-arming on every settings change can leave Windows thinking a
   // modifier key is still held.
@@ -366,44 +379,168 @@ function applySettings(patch) {
 
 // ---- Game mode ----
 // Effective state = forced on/off, or in auto mode whatever detection
-// says. EXE detection polls the process list for registered game EXEs
-// with debounce (5s to turn on, 30s to turn off, per SPEC 4.6).
-// VRAM-based detection is stubbed: thresholds are stored in settings
-// and detectVramGame() is the place to wire nvidia-smi / NVML later.
+// says. Two detectors feed one debounce (5s to turn on, 30s to turn
+// off, per SPEC 4.6), ticked by the 5s poll below:
+//  - EXE detection: registered game EXEs in the process list.
+//  - VRAM detection (opt-in): a resident PowerShell sampler reports
+//    per-process dedicated GPU memory every 5s; a single non-excluded
+//    process at/above the ON threshold counts as a game until all
+//    eligible processes fall below the OFF threshold. See
+//    vram-detection.js for the rule and the fixed exclusions.
+// If the GPU counter cannot be read, VRAM detection disables itself
+// quietly (reason in the log) and EXE detection carries on alone.
 let gameModeActive = false;
 let detectedGame = false;
 let detectOnStreak = 0;
 let detectOffStreak = 0;
 let gamePollTimer = null;
+let exeDetected = false;
+let vramDetected = false;
+let vramTriggerName = '';
+// Process name to announce on entry; set only for VRAM-triggered
+// entries (registered-game entries keep the plain line).
+let gameModeDetectedName = '';
+let vramSampler = null;
+let vramSamplerBuffer = '';
+let vramLastSampleAt = 0;
+let vramDisabled = false;
 
-function detectVramGame() {
-  // TODO: other-apps VRAM usage vs settings.vramThresholdOnGB/OffGB.
-  return false;
+function vramMonitorWanted() {
+  return process.platform === 'win32'
+    && settings.gameMode === 'auto'
+    && settings.vramDetectionEnabled === true
+    && !vramDisabled;
+}
+function stopVramSampler() {
+  if (vramSampler) {
+    const proc = vramSampler;
+    vramSampler = null;
+    try { proc.kill(); } catch {}
+  }
+  vramSamplerBuffer = '';
+  vramDetected = false;
+  vramTriggerName = '';
+}
+function disableVramDetection(reason) {
+  if (!vramDisabled) {
+    vramDisabled = true;
+    debugLog('vram detection disabled: ' + reason);
+    console.log('VRAM detection disabled:', reason);
+  }
+  stopVramSampler();
+}
+// Start/stop the sampler to match settings. Re-saving with the toggle
+// on clears a previous failure disable, so fixing the cause and
+// pressing save is enough to retry.
+function syncVramMonitor(patch) {
+  if (patch && patch.vramDetectionEnabled === true) vramDisabled = false;
+  if (!vramMonitorWanted()) { stopVramSampler(); return; }
+  if (vramSampler) return;
+  let proc;
+  try {
+    proc = spawn('powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', VramDetection.SAMPLER_SCRIPT],
+      { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    disableVramDetection('failed to start sampler: ' + e.message);
+    return;
+  }
+  vramSampler = proc;
+  vramSamplerBuffer = '';
+  vramLastSampleAt = Date.now();
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', (chunk) => {
+    if (vramSampler !== proc) return;
+    vramSamplerBuffer += chunk;
+    let idx;
+    while ((idx = vramSamplerBuffer.indexOf('\n')) >= 0) {
+      const line = vramSamplerBuffer.slice(0, idx).trim();
+      vramSamplerBuffer = vramSamplerBuffer.slice(idx + 1);
+      if (line) handleVramSample(line);
+    }
+  });
+  proc.stderr.on('data', () => {});
+  proc.on('error', (e) => {
+    if (vramSampler === proc) disableVramDetection('sampler error: ' + e.message);
+  });
+  proc.on('exit', (code) => {
+    if (vramSampler === proc) disableVramDetection('sampler exited (code ' + code + ')');
+  });
+  debugLog('vram sampler started');
+}
+function handleVramSample(line) {
+  let data;
+  try { data = JSON.parse(line); } catch { return; }
+  vramLastSampleAt = Date.now();
+  if (data.error) {
+    disableVramDetection('GPU counter unreadable: ' + String(data.error).slice(0, 300));
+    return;
+  }
+  // PowerShell 5.1 may serialize a one-element array as a bare object.
+  const processes = Array.isArray(data.processes)
+    ? data.processes
+    : (data.processes ? [data.processes] : []);
+  const ownPids = new Set([process.pid]);
+  try { for (const m of app.getAppMetrics()) ownPids.add(m.pid); } catch {}
+  const result = VramDetection.evaluateVram(processes, {
+    onGB: settings.vramThresholdOnGB,
+    offGB: settings.vramThresholdOffGB,
+    ownPids,
+    launchedIrodoriPid: irodoriProcess?.pid || 0,
+    irodoriDir: (settings.ttsServerDir || '').trim(),
+    exclusions: new Set((settings.vramExclusions || []).map(VramDetection.normalizeExeName)),
+    wasDetected: vramDetected,
+    previousTriggerName: vramTriggerName,
+  });
+  if (result.detected !== vramDetected) {
+    debugLog('vram detection ' + (result.detected ? 'ON' : 'OFF')
+      + ' top=' + (result.topName || '(none)') + ' ' + result.topGB.toFixed(2) + 'GB');
+  }
+  vramDetected = result.detected;
+  vramTriggerName = result.triggerName;
+}
+function finishDetection() {
+  const found = exeDetected || vramDetected;
+  if (found) { detectOnStreak++; detectOffStreak = 0; }
+  else { detectOffStreak++; detectOnStreak = 0; }
+  // Poll is every 5s: 1 hit = 5s to ON, 6 misses = 30s to OFF.
+  if (!detectedGame && detectOnStreak >= 1) {
+    detectedGame = true;
+    gameModeDetectedName = exeDetected ? '' : vramTriggerName;
+  }
+  if (detectedGame && detectOffStreak >= 6) {
+    detectedGame = false;
+    gameModeDetectedName = '';
+  }
+  updateGameMode();
 }
 function pollGameProcesses() {
   if (settings.gameMode !== 'auto') return;
+  syncVramMonitor();
+  // A sampler that stops reporting is treated like an unreadable
+  // counter: disable VRAM detection, keep EXE detection running.
+  if (vramSampler && Date.now() - vramLastSampleAt > 20000) {
+    disableVramDetection('sampler stopped reporting');
+  }
   const exes = settings.games.map((g) => String(g.exe || '').toLowerCase()).filter(Boolean);
-  const finish = (found) => {
-    if (found) { detectOnStreak++; detectOffStreak = 0; }
-    else { detectOffStreak++; detectOnStreak = 0; }
-    // Poll is every 5s: 1 hit = 5s to ON, 6 misses = 30s to OFF.
-    if (!detectedGame && detectOnStreak >= 1) detectedGame = true;
-    if (detectedGame && detectOffStreak >= 6) detectedGame = false;
-    updateGameMode();
-  };
-  if (!exes.length && !detectVramGame()) { finish(false); return; }
-  if (process.platform !== 'win32') { finish(detectVramGame()); return; }
+  if (!exes.length || process.platform !== 'win32') {
+    exeDetected = false;
+    finishDetection();
+    return;
+  }
   execFile('tasklist', ['/FO', 'CSV', '/NH'], { windowsHide: true }, (err, stdout) => {
-    if (err) { finish(false); return; }
+    if (err) { exeDetected = false; finishDetection(); return; }
     const running = new Set(
       stdout.split(/\r?\n/).map((line) => (line.match(/^"([^"]+)"/) || [])[1]?.toLowerCase()).filter(Boolean),
     );
-    finish(exes.some((exe) => running.has(exe)) || detectVramGame());
+    exeDetected = exes.some((exe) => running.has(exe));
+    finishDetection();
   });
 }
 function updateGameMode() {
   const active = settings.gameMode === 'on'
     || (settings.gameMode === 'auto' && detectedGame);
+  if (settings.gameMode !== 'auto' || !active) gameModeDetectedName = '';
   if (active === gameModeActive) return; // avoid rebuilding tray menu every poll
   gameModeActive = active;
   console.log('Game mode:', active ? 'ON' : 'OFF', '(' + settings.gameMode + ')');
@@ -569,8 +706,10 @@ ipcMain.handle('settings:save', (_event, patch) => {
   if (['small', 'medium', 'large', 'xlarge'].includes(patch?.windowSize)) clean.windowSize = patch.windowSize;
   if (['top', 'bottom'].includes(patch?.bubblePosition)) clean.bubblePosition = patch.bubblePosition;
   if (['top', 'bottom'].includes(patch?.chatPosition)) clean.chatPosition = patch.chatPosition;
+  if (typeof patch?.vramDetectionEnabled === 'boolean') clean.vramDetectionEnabled = patch.vramDetectionEnabled;
   if (Number.isFinite(patch?.vramThresholdOnGB)) clean.vramThresholdOnGB = Math.max(0, patch.vramThresholdOnGB);
   if (Number.isFinite(patch?.vramThresholdOffGB)) clean.vramThresholdOffGB = Math.max(0, patch.vramThresholdOffGB);
+  if (Array.isArray(patch?.vramExclusions)) clean.vramExclusions = VramDetection.normalizeExclusions(patch.vramExclusions);
   if (Array.isArray(patch?.games)) {
     clean.games = patch.games
       .filter((g) => g && typeof g.exe === 'string' && g.exe.trim())
@@ -2160,6 +2299,7 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {});
 app.on('before-quit', () => {
   stopLaunchedIrodoriServer();
+  stopVramSampler();
   if (gamePollTimer) clearInterval(gamePollTimer);
   if (pttHook) { try { pttHook.stop(); } catch {} pttHook = null; }
 });

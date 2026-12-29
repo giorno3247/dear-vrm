@@ -59,8 +59,10 @@ async function load() {
   });
   games = Array.isArray(s.games) ? s.games.map((g) => ({ ...g })) : [];
   renderGames();
+  $('vram-detection').checked = !!s.vramDetectionEnabled;
   $('vram-on').value = s.vramThresholdOnGB;
   $('vram-off').value = s.vramThresholdOffGB;
+  $('vram-exclusions').value = (Array.isArray(s.vramExclusions) ? s.vramExclusions : []).join('\n');
   $('system-prompt').value = s.systemPrompt || '';
   $('vrm-path').value = s.vrmPath || '';
   $('weather-place').value = s.weatherPlace || '';
@@ -185,8 +187,10 @@ $('save').addEventListener('click', async () => {
   await window.viewerConfig.saveSettings({
     gameMode,
     games,
+    vramDetectionEnabled: $('vram-detection').checked,
     vramThresholdOnGB: Number($('vram-on').value),
     vramThresholdOffGB: Number($('vram-off').value),
+    vramExclusions: $('vram-exclusions').value.split('\n').map((line) => line.trim()).filter(Boolean),
     systemPrompt: $('system-prompt').value,
     vrmPath: $('vrm-path').value,
     weatherPlace: $('weather-place').value,
