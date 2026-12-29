@@ -13,11 +13,11 @@
   "name": "dear-vrm",
   "private": true,
   "scripts": {
-    "check": "node --check main.js && node --check settings.js && node --check vram-detection.js && node --check motion-seeding.js && node --check src/renderer.js && node --check src/mixamo.js",
+    "check": "node --check main.js && node --check settings.js && node --check vram-detection.js && node --check motion-seeding.js && node --check user-folders.js && node --check src/renderer.js && node --check src/mixamo.js",
     "start": "electron .",
     "dist": "electron-builder --win nsis"
   },
-  "version": "1.8.0",
+  "version": "1.8.1",
   "build": {
     "appId": "jp.giorno3247.local-vrm-agent",
     "productName": "Dear VRM",

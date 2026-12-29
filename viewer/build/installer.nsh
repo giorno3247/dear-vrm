@@ -1,9 +1,7 @@
 !macro customInstall
-  ; User-supplied motions folder. CreateDirectory is a no-op when the
-  ; folder already exists, so existing FBX files are never overwritten.
-  CreateDirectory "$INSTDIR\resources\motions"
-  CreateDirectory "$INSTDIR\resources\timer"
-  CreateDirectory "$INSTDIR\resources\fureai"
+  ; User-editable folders (motions/timer/fureai) live under
+  ; %APPDATA%\dear-vrm, created by the app on first run. They used to
+  ; be under resources\, which is not writable in Program Files.
   ; Skip the prompt entirely when Ollama is already installed
   ; (otherwise it nags on every update).
   ${If} ${FileExists} "$LOCALAPPDATA\Programs\Ollama\ollama.exe"
@@ -18,7 +16,8 @@
 
 !macro customRemoveFiles
   ${If} ${isUpdated}
-    ; Update: delete the app files but keep resources\motions, resources\timer and resources\fureai (user files).
+    ; Update: delete the app files but keep resources\motions, resources\timer and resources\fureai
+    ; (legacy user files; the app migrates them into %APPDATA%\dear-vrm on first run).
     Delete "$INSTDIR\*.exe"
     Delete "$INSTDIR\*.dll"
     Delete "$INSTDIR\*.pak"

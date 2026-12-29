@@ -9,6 +9,7 @@ const { pathToFileURL } = require('url');
 const PttKeys = require('./ptt-keys.js');
 const VramDetection = require('./vram-detection.js');
 const MotionSeeding = require('./motion-seeding.js');
+const UserFolders = require('./user-folders.js');
 const fileUrl = (f) => { try { return pathToFileURL(f).href; } catch { return 'file:///' + String(f).replace(/\\/g, '/'); } };
 
 // Soft custom dialog instead of the native message box (its look felt
@@ -68,17 +69,42 @@ if (process.env.DEAR_DISABLE_HW_ACCEL === '1' || process.env.IKA_DISABLE_HW_ACCE
 // Defaults can be overridden by environment variables.
 // VRM_PATH: local .vrm file. MOTION_PATH: Mixamo .fbx idle motion.
 const repoRoot = app.isPackaged ? app.getPath('userData') : path.resolve(__dirname, '..');
-// Packaged: motions live in <install>\resources\motions, a folder the user
-// actually touches. The installer creates it if absent and never overwrites
-// existing files; updates preserve it (see build/installer.nsh).
-const motionsDir = app.isPackaged ? path.join(process.resourcesPath, 'motions') : path.join(repoRoot, 'motions');
-try { fs.mkdirSync(motionsDir, { recursive: true }); } catch {}
-// Alarm/timer voices are user-supplied too, same idea as motions.
-const timerDir = app.isPackaged ? path.join(process.resourcesPath, 'timer') : path.join(repoRoot, 'timer');
-try { fs.mkdirSync(timerDir, { recursive: true }); } catch {}
-// Fureai reaction voices are user-supplied too (fureai-0.wav .. fureai-3.wav).
-const fureaiDir = app.isPackaged ? path.join(process.resourcesPath, 'fureai') : path.join(repoRoot, 'fureai');
-try { fs.mkdirSync(fureaiDir, { recursive: true }); } catch {}
+// User-editable folders (motions, alarm/timer voices, fureai voices).
+// Packaged: under userData (%APPDATA%\dear-vrm\motions etc.), always
+// writable. They used to live in <install>\resources\, which is not
+// writable for a normal user when installed into Program Files, so
+// seeding silently failed and no motion loaded (v1.8.0 bug).
+const userDirs = UserFolders.userFolderDirs(repoRoot);
+const motionsDir = userDirs.motions;
+const timerDir = userDirs.timer;
+const fureaiDir = userDirs.fureai;
+for (const dir of Object.values(userDirs)) UserFolders.ensureDir(dir, (m) => debugLog(m));
+if (app.isPackaged) {
+  // Carry over files from the old locations before seeding, so user
+  // files win over the bundled samples. Only missing files are
+  // copied; the old folders are left untouched.
+  UserFolders.migrateLegacyFolders(
+    [
+      process.resourcesPath,
+      path.join(process.env.LOCALAPPDATA || '', 'Programs', 'local-vrm-agent', 'resources'),
+    ],
+    userDirs,
+    (m) => debugLog(m),
+  );
+  // Renamed from local-vrm-agent to Dear VRM: carry over settings/cache.
+  const copyMissing = (src, dst) => {
+    try {
+      if (!fs.existsSync(src) || fs.existsSync(dst)) return;
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.cpSync(src, dst, { recursive: true });
+    } catch (err) {
+      debugLog(`Could not migrate ${src} to ${dst}: ${err.message}`);
+    }
+  };
+  const oldUserData = path.join(app.getPath('appData'), 'local-vrm-agent');
+  copyMissing(path.join(oldUserData, 'settings.json'), path.join(app.getPath('userData'), 'settings.json'));
+  copyMissing(path.join(oldUserData, 'cache'), path.join(app.getPath('userData'), 'cache'));
+}
 // Bundled sample voices (fureai/timer) are seeded into the user folders
 // only when the file is missing, so user-supplied files are never
 // overwritten by updates. The sample reference voice for Irodori ships
@@ -92,11 +118,19 @@ for (const [kind, dstDir] of [['fureai', fureaiDir], ['timer', timerDir]]) {
       if (!f.endsWith('.wav')) continue;
       try {
         fs.copyFileSync(path.join(sampleVoicesDir, kind, f), path.join(dstDir, f), fs.constants.COPYFILE_EXCL);
-      } catch {}
+      } catch (err) {
+        if (!err || err.code !== 'EEXIST') {
+          debugLog(`Could not seed sample voice ${f} into ${dstDir}: ${err && err.message}`);
+        }
+      }
     }
-  } catch {}
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') {
+      debugLog(`Sample voices not readable (${kind}): ${err && err.message}`);
+    }
+  }
 }
-// Bundled basic motions are seeded into resources/motions. Missing
+// Bundled basic motions are seeded into the motions folder. Missing
 // files are copied, and a file that is provably an untouched earlier
 // bundled version (hash record / known shipped hashes) is updated to
 // the current bundled version. User-replaced motions are never
@@ -114,28 +148,6 @@ MotionSeeding.syncBundledMotions({
   log: (msg) => debugLog(msg),
 });
 
-// Renamed from local-vrm-agent to Dear VRM: carry over settings/cache and
-// user-supplied motions/timer files from the old locations on first run.
-if (app.isPackaged) {
-  const copyMissing = (src, dst) => {
-    try {
-      if (!fs.existsSync(src) || fs.existsSync(dst)) return;
-      fs.mkdirSync(path.dirname(dst), { recursive: true });
-      fs.cpSync(src, dst, { recursive: true });
-    } catch {}
-  };
-  const oldUserData = path.join(app.getPath('appData'), 'local-vrm-agent');
-  copyMissing(path.join(oldUserData, 'settings.json'), path.join(app.getPath('userData'), 'settings.json'));
-  copyMissing(path.join(oldUserData, 'cache'), path.join(app.getPath('userData'), 'cache'));
-  const oldResources = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'local-vrm-agent', 'resources');
-  for (const kind of ['motions', 'timer']) {
-    try {
-      const srcDir = path.join(oldResources, kind);
-      const dstDir = kind === 'motions' ? motionsDir : timerDir;
-      for (const f of fs.readdirSync(srcDir)) copyMissing(path.join(srcDir, f), path.join(dstDir, f));
-    } catch {}
-  }
-}
 const installDir = app.isPackaged ? path.dirname(process.resourcesPath) : repoRoot;
 ipcMain.handle('settings:save-log', async () => {
   const src = path.join(app.isPackaged ? app.getPath('userData') : __dirname, 'debug.log');
@@ -169,7 +181,7 @@ ipcMain.handle('credits:open-licenses', async () => {
 });
 ipcMain.handle('settings:open-folder', async (_e, kind) => {
   const dir = kind === 'motions' ? motionsDir : kind === 'timer' ? timerDir : kind === 'fureai' ? fureaiDir : installDir;
-  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  UserFolders.ensureDir(dir, (m) => debugLog(m));
   return shell.openPath(dir);
 });
 const defaultVrm = process.platform === 'win32'
@@ -1375,7 +1387,7 @@ ipcMain.handle('tts:speak', async (_event, text) => {
   return buf.toString('base64');
 });
 
-// Fureai fixed lines play user-supplied wav files from resources/fureai/
+// Fureai fixed lines play user-supplied wav files from the fureai folder
 // (fureai-0.wav .. fureai-3.wav, matching FUREAI_LINES order in the
 // renderer), so reactions play instantly with no Irodori round-trip.
 // Without the files, only the speech bubble shows.
