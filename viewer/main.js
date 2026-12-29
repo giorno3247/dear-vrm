@@ -8,6 +8,7 @@ const { spawn, execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 const PttKeys = require('./ptt-keys.js');
 const VramDetection = require('./vram-detection.js');
+const MotionSeeding = require('./motion-seeding.js');
 const fileUrl = (f) => { try { return pathToFileURL(f).href; } catch { return 'file:///' + String(f).replace(/\\/g, '/'); } };
 
 // Soft custom dialog instead of the native message box (its look felt
@@ -95,19 +96,23 @@ for (const [kind, dstDir] of [['fureai', fureaiDir], ['timer', timerDir]]) {
     }
   } catch {}
 }
-// Bundled basic motions are seeded the same way: only missing files are
-// copied into resources/motions, so user-replaced motions survive updates.
+// Bundled basic motions are seeded into resources/motions. Missing
+// files are copied, and a file that is provably an untouched earlier
+// bundled version (hash record / known shipped hashes) is updated to
+// the current bundled version. User-replaced motions are never
+// overwritten. See motion-seeding.js.
 const sampleMotionsDir = app.isPackaged
   ? path.join(process.resourcesPath, 'sample-motions')
   : path.join(__dirname, 'assets', 'motions');
-try {
-  for (const f of fs.readdirSync(sampleMotionsDir)) {
-    if (!f.toLowerCase().endsWith('.fbx')) continue;
-    try {
-      fs.copyFileSync(path.join(sampleMotionsDir, f), path.join(motionsDir, f), fs.constants.COPYFILE_EXCL);
-    } catch {}
-  }
-} catch {}
+MotionSeeding.syncBundledMotions({
+  sampleDir: sampleMotionsDir,
+  destDir: motionsDir,
+  recordPath: path.join(
+    app.isPackaged ? app.getPath('userData') : __dirname,
+    'bundled-motions.json',
+  ),
+  log: (msg) => debugLog(msg),
+});
 
 // Renamed from local-vrm-agent to Dear VRM: carry over settings/cache and
 // user-supplied motions/timer files from the old locations on first run.

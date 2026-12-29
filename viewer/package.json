@@ -13,7 +13,7 @@
   "name": "dear-vrm",
   "private": true,
   "scripts": {
-    "check": "node --check main.js && node --check settings.js && node --check vram-detection.js && node --check src/renderer.js && node --check src/mixamo.js",
+    "check": "node --check main.js && node --check settings.js && node --check vram-detection.js && node --check motion-seeding.js && node --check src/renderer.js && node --check src/mixamo.js",
     "start": "electron .",
     "dist": "electron-builder --win nsis"
   },
