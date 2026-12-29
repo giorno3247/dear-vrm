@@ -9,6 +9,7 @@ const { pathToFileURL } = require('url');
 const PttKeys = require('./ptt-keys.js');
 const VramDetection = require('./vram-detection.js');
 const MotionSeeding = require('./motion-seeding.js');
+const { resolveMotionFile } = require('./motion-files.js');
 const UserFolders = require('./user-folders.js');
 const fileUrl = (f) => { try { return pathToFileURL(f).href; } catch { return 'file:///' + String(f).replace(/\\/g, '/'); } };
 
@@ -191,26 +192,25 @@ let vrmPath = process.env.VRM_PATH || defaultVrm;
 try{const s=JSON.parse(require('fs').readFileSync(app.isPackaged ? path.join(app.getPath('userData'),'settings.json') : path.join(__dirname,'settings.json'),'utf8'));
   if(s.vroidModelId){const cache=path.join(app.isPackaged ? app.getPath('userData') : __dirname,'cache','vroid-'+s.vroidModelId+'.vrm'); if(fs.existsSync(cache)) vrmPath=cache; else if(s.vrmPath) vrmPath=s.vrmPath;}
   else if(s.vrmPath) vrmPath=s.vrmPath;}catch{}
+// Motion slots accept FBX or VRMA files (see motion-files.js for
+// the priority rule). The fallback paths keep the old FBX names so
+// the startup log still shows where a missing motion was expected.
+const motionSlot = (names, fallbackName) => resolveMotionFile(motionsDir, names)
+  || path.join(motionsDir, fallbackName + '.fbx');
 const motionPath = process.env.MOTION_PATH
-  || (fs.existsSync(path.join(motionsDir, 'Idle.fbx'))
-    ? path.join(motionsDir, 'Idle.fbx')
-    : path.join(motionsDir, 'Idle01.fbx'));
+  || motionSlot(['Idle01', 'Idle'], 'Idle01');
 const hangingMotionPath = process.env.HANGING_MOTION_PATH
-  || (fs.existsSync(path.join(motionsDir, 'Hanging.fbx'))
-    ? path.join(motionsDir, 'Hanging.fbx')
-    : path.join(motionsDir, 'Hanging Idle.fbx'));
+  || motionSlot(['Hanging', 'Hanging Idle'], 'Hanging Idle');
 const thinkingMotionPath = process.env.THINKING_MOTION_PATH
-  || path.join(motionsDir, 'Thinking.fbx');
+  || motionSlot(['Thinking'], 'Thinking');
 const wavingMotionPath = process.env.GREETING_MOTION_PATH || process.env.WAVING_MOTION_PATH
-  || (fs.existsSync(path.join(motionsDir, 'Greeting.fbx'))
-    ? path.join(motionsDir, 'Greeting.fbx')
-    : path.join(motionsDir, 'Waving.fbx'));
+  || motionSlot(['Greeting', 'Waving'], 'Waving');
 const bashfulMotionPath = process.env.BASHFUL_MOTION_PATH
-  || path.join(motionsDir, 'Bashful.fbx');
+  || motionSlot(['Bashful'], 'Bashful');
 // Perch motions (sit/lounge on a window top or taskbar).
-const sittingMotionPath = path.join(motionsDir, 'sitting.fbx');
-const lyingMotionPath = path.join(motionsDir, 'lounge.fbx');
-const hideMotionPath = path.join(motionsDir, 'peeking.fbx');
+const sittingMotionPath = motionSlot(['Sitting', 'sitting'], 'sitting');
+const lyingMotionPath = motionSlot(['Lounge', 'lounge'], 'lounge');
+const hideMotionPath = motionSlot(['Peeking', 'peeking'], 'peeking');
 // Startup diagnostics: installed-build failures are otherwise invisible.
 function debugLog(msg) {
   try {
@@ -1792,19 +1792,19 @@ function createWindow() {
   win.setIgnoreMouseEvents(settings.clickThrough || gameModeActive, { forward: true });
   const idleUrls = [];
   for (let i = 1; i <= 10; i++) {
-    const f = path.join(motionsDir, 'Idle' + String(i).padStart(2, '0') + '.fbx');
-    if (fs.existsSync(f)) idleUrls.push(fileUrl(f));
+    const f = resolveMotionFile(motionsDir, ['Idle' + String(i).padStart(2, '0')]);
+    if (f) idleUrls.push(fileUrl(f));
     else if (i === 1 && fs.existsSync(motionPath)) idleUrls.push(fileUrl(motionPath));
   }
   // Yawn is a named idle variant (not an IdleNN slot), so Idle03
   // stays free for an ordinary variant without the yawn expression.
-  const yawnMotionPath = path.join(motionsDir, 'Yawn.fbx');
-  if (fs.existsSync(yawnMotionPath)) idleUrls.push(fileUrl(yawnMotionPath));
-  const gameModeMotionPath = path.join(motionsDir, 'GameMode.fbx');
+  const yawnMotionPath = resolveMotionFile(motionsDir, ['Yawn']);
+  if (yawnMotionPath) idleUrls.push(fileUrl(yawnMotionPath));
+  const gameModeMotionPath = resolveMotionFile(motionsDir, ['GameMode']);
   const reactionUrls = [];
   for (let i = 1; i <= 10; i++) {
-    const f = path.join(motionsDir, 'Reaction' + String(i).padStart(2, '0') + '.fbx');
-    if (fs.existsSync(f)) reactionUrls.push(fileUrl(f));
+    const f = resolveMotionFile(motionsDir, ['Reaction' + String(i).padStart(2, '0')]);
+    if (f) reactionUrls.push(fileUrl(f));
   }
   const query = new URLSearchParams({
     vrm: fileUrl(vrmPath),
@@ -1818,7 +1818,7 @@ function createWindow() {
     sitting: fs.existsSync(sittingMotionPath) ? fileUrl(sittingMotionPath) : '',
     lying: fs.existsSync(lyingMotionPath) ? fileUrl(lyingMotionPath) : '',
     hide: fs.existsSync(hideMotionPath) ? fileUrl(hideMotionPath) : '',
-    gamemode: fs.existsSync(gameModeMotionPath) ? fileUrl(gameModeMotionPath) : '',
+    gamemode: gameModeMotionPath ? fileUrl(gameModeMotionPath) : '',
   });
   win.webContents.on('console-message', (_e, level, message) => { if (level >= 2) debugLog('console: ' + String(message).slice(0, 500)); });
   win.webContents.on('did-fail-load', (_e, code, desc, url) => debugLog('did-fail-load ' + code + ' ' + desc + ' ' + url));

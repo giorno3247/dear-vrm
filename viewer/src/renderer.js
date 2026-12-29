@@ -3,6 +3,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadMixamoAnimation, mirrorAnimationClip } from './mixamo.js';
+import { isVrmaUrl, loadVrmaAnimation } from './vrma.js';
+
+// Motions can be FBX (Mixamo / Blender) or VRMA (VRM Animation);
+// the file extension decides which loader runs.
+function loadMotionAnimation(url, vrm) {
+  return isVrmaUrl(url) ? loadVrmaAnimation(url, vrm) : loadMixamoAnimation(url, vrm);
+}
 
 const DOWN = new THREE.Vector3(0, -1, 0);
 const params = new URLSearchParams(location.search);
@@ -482,7 +489,7 @@ async function init() {
 
   if (motionUrl) {
     mixer = new THREE.AnimationMixer(vrm.scene);
-    let clip; try { clip = await loadMixamoAnimation(motionUrl, vrm); } catch (e) { console.warn('Idle motion failed', e); }
+    let clip; try { clip = await loadMotionAnimation(motionUrl, vrm); } catch (e) { console.warn('Idle motion failed', e); }
     idleAction = clip ? tagAction(mixer.clipAction(clip), clip, motionUrl, vrm) : null;
     if (idleAction) { idleAction.setLoop(THREE.LoopRepeat, Infinity); idleAction.play(); }
     currentAction = idleAction;
@@ -494,7 +501,7 @@ async function init() {
     const loadAction = async (url, label, assign, onClip) => {
       if (!url) return;
       try {
-        const c = await loadMixamoAnimation(url, vrm);
+        const c = await loadMotionAnimation(url, vrm);
         const a = tagAction(mixer.clipAction(c), c, url, vrm);
         a.setLoop(THREE.LoopRepeat, Infinity);
         assign(a);

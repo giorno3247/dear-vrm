@@ -12,7 +12,8 @@ Components:
   - three.js, including the vendored examples/jsm addons under
     src/vendor/three-addons (MIT License)
   - fflate, bundled inside the vendored three.js addons (MIT License)
-  - @pixiv/three-vrm and its @pixiv/* sub-packages (MIT License)
+  - @pixiv/three-vrm, @pixiv/three-vrm-animation and their @pixiv/*
+    sub-packages (MIT License)
   - uiohook-napi (MIT License)
   - libuiohook, bundled inside uiohook-napi
     (GNU Lesser General Public License, version 3 or later)
