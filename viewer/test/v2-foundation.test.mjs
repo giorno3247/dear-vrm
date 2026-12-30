@@ -674,3 +674,45 @@ test('generic adapter: hips sway not amplified by FBX armature scale', () => {
   assert.ok(Math.abs((after - before) - 0.1) < 1e-6,
     `hips ${before} -> ${after}`);
 });
+
+import { textureCandidateUrls, pruneUnloadedTextures } from '../src/fbx-textures.js';
+
+test('fbx textures: missing external maps prune to diffuse, not black', () => {
+  // Blender FBX without embedded/copied textures references
+  // external PNGs beside the model; when they are absent every
+  // image load fails and the image-less map renders black.
+  assert.deepEqual(
+    textureCandidateUrls('file:///E:/models/09_png_003.png'),
+    [
+      'file:///E:/models/09_png_003.png',
+      'file:///E:/models/tex/09_png_003.png',
+      'file:///E:/models/textures/09_png_003.png',
+    ],
+  );
+  // Embedded/remote textures are tried as-is only.
+  assert.deepEqual(textureCandidateUrls('blob:abc'), ['blob:abc']);
+  const root = new THREE.Group();
+  const missing = new THREE.MeshPhongMaterial({
+    name: '10.003', color: 0xcccccc, map: new THREE.Texture(),
+  });
+  missing.alphaMap = new THREE.Texture();
+  const loadedMap = new THREE.Texture();
+  loadedMap.image = { width: 4, height: 4 };
+  const present = new THREE.MeshPhongMaterial({
+    name: 'ok', color: 0xffffff, map: loadedMap,
+  });
+  root.add(
+    new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), missing),
+    new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), [present, missing]),
+  );
+  const { pruned, materials } = pruneUnloadedTextures(root);
+  assert.equal(pruned, 2); // map + alphaMap, shared material once
+  assert.deepEqual(materials, ['10.003']);
+  assert.equal(missing.map, null);
+  assert.equal(missing.alphaMap, null);
+  // Diffuse scaled for the MToon-tuned lights, shading survives.
+  assert.ok(missing.color.r < 0.5 && missing.color.r > 0.3);
+  // Loaded textures and their colours are untouched.
+  assert.equal(present.map, loadedMap);
+  assert.equal(present.color.r, 1);
+});

@@ -8,6 +8,7 @@ import { isVmdUrl, loadVmdAnimation } from './vmd.js';
 import { isPmxUrl, loadPmxModel } from './pmx-model.js';
 import { createGenericHumanoid } from './generic-model.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { createFbxTextureLoader, pruneUnloadedTextures } from './fbx-textures.js';
 
 // Motions can be FBX (Mixamo / Blender), VRMA (VRM Animation) or
 // VMD (MMD motion); the file extension decides which loader runs.
@@ -550,7 +551,35 @@ async function init() {
         }
         return url;
       });
+      // FBX textures are external files unless embedded at
+      // export. Missing ones used to leave image-less maps on
+      // the materials, which WebGL samples as black: the model
+      // moved but rendered pitch black. The handler retries
+      // tex/ and textures/ siblings; after every load settles,
+      // still-missing maps are pruned to the diffuse colour.
+      const textureLoader = createFbxTextureLoader(manager);
+      manager.addHandler(/\.(png|jpe?g|gif|bmp|webp)$/i, textureLoader);
+      const settled = new Promise((resolve) => { manager.onLoad = () => resolve(true); });
       loaded = await new FBXLoader(manager).loadAsync(vrmUrl);
+      const didSettle = await Promise.race([
+        settled,
+        new Promise((resolve) => { setTimeout(() => resolve(false), 10000); }),
+      ]);
+      if (didSettle) {
+        const { pruned, materials } = pruneUnloadedTextures(loaded);
+        if (pruned) {
+          const missing = textureLoader.failedUrls
+            .map((u) => u.split(/[\\/]/).pop());
+          window.viewerConfig?.logError?.(
+            'fbx textures missing pruned=' + pruned
+            + ' materials=[' + materials.join(',') + ']'
+            + ' files=[' + [...new Set(missing)].join(',') + ']',
+          );
+          showBubble('テクスチャが見つからないため単色で表示しています。モデルと同じ場所にテクスチャを置いてください。');
+        }
+      } else {
+        window.viewerConfig?.logError?.('fbx textures did not settle in 10s; keeping maps as-is');
+      }
     } else {
       loaded = (await new GLTFLoader().loadAsync(vrmUrl)).scene;
     }
