@@ -265,6 +265,24 @@ export function createGenericHumanoid(
     }
   }
   const hipsRestPosition = realBones.hips.position.clone();
+  // MMD rigs hang 上半身 (spine) and 下半身 (hips) as siblings
+  // under センター, unlike VRM where spine is a child of hips.
+  // Hips translation (センター/グルーブ whole-body movement)
+  // applied only to 下半身 leaves the upper body behind, so the
+  // waist stretches diagonally whenever a dance motion shifts
+  // the centre. When spine is not a descendant of hips, the same
+  // translation must move the spine branch root too. (Rotation
+  // stays separate: 上半身 carries its own VMD rotation.)
+  const isDescendantOf = (bone, ancestor) => {
+    for (let p = bone?.parent; p; p = p.parent) {
+      if (p === ancestor) return true;
+    }
+    return false;
+  };
+  const spineBranch = (realBones.spine
+    && !isDescendantOf(realBones.spine, realBones.hips))
+    ? realBones.spine : null;
+  const spineRestPosition = spineBranch?.position.clone();
   // Hips position tracks carry absolute metres (normalized-rig
   // convention: rest height ~0.9m), and VMD/VRMA loaders add the
   // normalized hips node's rest position to their offsets. So the
@@ -311,15 +329,21 @@ export function createGenericHumanoid(
       const offsetWorld = proxyHips.clone()
         .sub(proxyHipsRestPosition)
         .divideScalar(scale);
-      if (realBones.hips.parent) {
-        realBones.hips.parent.updateWorldMatrix(true, false);
-        const parentQ = realBones.hips.parent
-          .getWorldQuaternion(new THREE.Quaternion()).invert();
-        offsetWorld.applyQuaternion(parentQ);
-      }
-      realBones.hips.position.copy(hipsRestPosition).add(offsetWorld);
+      const applyOffset = (bone, restPosition) => {
+        const offset = offsetWorld.clone();
+        if (bone.parent) {
+          bone.parent.updateWorldMatrix(true, false);
+          const parentQ = bone.parent
+            .getWorldQuaternion(new THREE.Quaternion()).invert();
+          offset.applyQuaternion(parentQ);
+        }
+        bone.position.copy(restPosition).add(offset);
+      };
+      applyOffset(realBones.hips, hipsRestPosition);
+      if (spineBranch) applyOffset(spineBranch, spineRestPosition);
     } else {
       realBones.hips.position.copy(hipsRestPosition);
+      if (spineBranch) spineBranch.position.copy(spineRestPosition);
     }
   }
 

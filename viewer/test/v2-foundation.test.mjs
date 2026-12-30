@@ -538,3 +538,57 @@ test('pmx url detection and morph expression mapping', () => {
   assert.deepEqual(mesh.morphTargetInfluences, [1, 0.5, 0]);
   assert.equal(em.getValue('blink'), 1);
 });
+
+test('generic adapter: hips translation carries a sibling spine branch', () => {
+  // MMD rig shape: 上半身 (spine) and 下半身 (hips) are siblings
+  // under センター, not parent/child. Centre movement applied
+  // only to hips left the upper body behind and stretched the
+  // waist; the spine branch must receive the same translation.
+  const { scene, bones } = buildGenericScene();
+  const center = new THREE.Bone();
+  center.name = 'センター';
+  center.position.set(0, 0.95, 0);
+  scene.add(center);
+  center.add(bones.Hips);
+  center.add(bones.Spine);
+  bones.Hips.position.set(0, 0, 0);
+  bones.Spine.position.set(0, 0.1, 0);
+  const adapter = createGenericHumanoid(scene, 'model.pmx');
+  const proxyHips = adapter.humanoid.getNormalizedBoneNode('hips');
+  proxyHips.position.x += 0.3;
+  proxyHips.position.y -= 0.1;
+  adapter.update();
+  scene.updateMatrixWorld(true);
+  const hips = bones.Hips.getWorldPosition(new THREE.Vector3());
+  const spine = bones.Spine.getWorldPosition(new THREE.Vector3());
+  assert.ok(Math.abs(hips.x - 0.3) < 1e-6, `hips ${hips.toArray()}`);
+  assert.ok(Math.abs(spine.x - 0.3) < 1e-6, `spine ${spine.toArray()}`);
+  // Waist length preserved (rest offset 0.1), not stretched.
+  assert.ok(Math.abs(hips.distanceTo(spine) - 0.1) < 1e-6);
+});
+
+import { toWebGLMaterial } from '../src/pmx-material.js';
+
+test('pmx material conversion keeps colours from washing out', () => {
+  const map = new THREE.Texture();
+  const mat = {
+    isMMDToonMaterial: true,
+    name: '服しろ',
+    color: new THREE.Color(1, 1, 1),
+    map,
+    ambient: new THREE.Color(0.5, 0.5, 0.5),
+    specular: new THREE.Color(0, 0, 0),
+    shininess: 5,
+    opacity: 1,
+  };
+  const phong = toWebGLMaterial(mat);
+  // sRGB tag so texture bytes are decoded, not brightened on output.
+  assert.equal(phong.map.colorSpace, THREE.SRGBColorSpace);
+  // PMX ambient is not emissive; no flat grey added over texels.
+  assert.equal(phong.emissive.getHex(), 0x000000);
+  // Diffuse scaled down for the MToon-tuned scene lights.
+  assert.ok(phong.color.r < 0.6 && phong.color.r > 0.4);
+  // Non-MMD materials pass through untouched.
+  const other = new THREE.MeshBasicMaterial();
+  assert.equal(toWebGLMaterial(other), other);
+});
