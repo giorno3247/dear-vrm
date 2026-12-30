@@ -333,12 +333,9 @@ export function createGenericHumanoid(
     // to scene units and into the hips parent's local frame. When
     // no position track has run, the proxy sits at the origin and
     // there is no offset to apply.
-    const scale = scene.scale.x || 1;
     const proxyHips = proxies.hips.position;
     if (proxyHips.distanceToSquared(proxyHipsRestPosition) > 1e-12) {
-      const offsetWorld = proxyHips.clone()
-        .sub(proxyHipsRestPosition)
-        .divideScalar(scale);
+      const offsetWorld = proxyHips.clone().sub(proxyHipsRestPosition);
       const applyOffset = (bone, restPosition) => {
         const offset = offsetWorld.clone();
         if (bone.parent) {
@@ -346,6 +343,17 @@ export function createGenericHumanoid(
           const parentQ = bone.parent
             .getWorldQuaternion(new THREE.Quaternion()).invert();
           offset.applyQuaternion(parentQ);
+          // Convert metres into the bone's local units via the
+          // parent's world scale, not just the scene scale:
+          // Blender FBX exports put a x100 armature node above
+          // bones whose local positions are already in metres, so
+          // dividing only by the normalized wrapper scale (~0.012)
+          // amplified every hips sway 100x and the model flew
+          // metres away on the first idle frame. Parent world
+          // scale covers wrapper, PMX 0.08 and armature x100 alike.
+          const parentScale = bone.parent
+            .getWorldScale(new THREE.Vector3()).x;
+          if (parentScale) offset.divideScalar(parentScale);
         }
         bone.position.copy(restPosition).add(offset);
       };

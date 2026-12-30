@@ -652,3 +652,25 @@ test('generic adapter: proxy names do not collide with real bone names', () => {
   // VRMA track creation reads this; must exist for generic models.
   assert.ok(adapter.humanoid.normalizedRestPose.hips.position[1] > 0);
 });
+
+test('generic adapter: hips sway not amplified by FBX armature scale', () => {
+  // Blender FBX export: a x100 armature node above bones whose
+  // local positions are in metres. Normalization wraps the scene
+  // at ~0.01, and dividing hips sway only by that wrapper scale
+  // amplified it 100x: +0.1m of idle sway flew the model 10m up.
+  const { scene, bones } = buildGenericScene();
+  const armature = new THREE.Group();
+  armature.scale.setScalar(100);
+  armature.add(bones.Hips);
+  scene.add(armature);
+  const adapter = createGenericHumanoid(scene, 'model.fbx', { normalize: true });
+  adapter.update();
+  adapter.scene.updateMatrixWorld(true);
+  const before = bones.Hips.getWorldPosition(new THREE.Vector3()).y;
+  adapter.humanoid.getNormalizedBoneNode('hips').position.y += 0.1;
+  adapter.update();
+  adapter.scene.updateMatrixWorld(true);
+  const after = bones.Hips.getWorldPosition(new THREE.Vector3()).y;
+  assert.ok(Math.abs((after - before) - 0.1) < 1e-6,
+    `hips ${before} -> ${after}`);
+});
