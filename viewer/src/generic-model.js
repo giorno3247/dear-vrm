@@ -18,10 +18,10 @@
 //   at load. With the proxy at rest this reproduces the model pose;
 //   rotating a proxy bone rotates the real bone by the same world
 //   delta. Hips translation transfers as a scaled offset.
-// - expressionManager / lookAt / springBoneManager are null; the
-//   renderer already guards every use with ?. / try-catch, so
-//   blink/lip-sync/gaze-eyes/spring bones simply do nothing until
-//   per-format support (PMX morphs, PMX physics) is added.
+// - expressionManager drives the model's morph targets / shape
+//   keys by name (PMX morphs, glTF aa/blink/...; see pmx-morphs.js)
+//   when present, else null. lookAt / springBoneManager are null;
+//   the renderer guards every use with ?. / try-catch.
 //
 // Construction throws a user-facing Error when the model is not a
 // recognizable humanoid (see humanoid-bones.js), so the caller can
@@ -30,6 +30,7 @@ import * as THREE from 'three';
 import {
   HUMANOID_PARENT, detectHumanoid, humanoidErrorMessage,
 } from './humanoid-bones.js';
+import { createMorphExpressionManager } from './pmx-morphs.js';
 
 // Wrap a generic model so it stands in Dear VRM's canonical frame:
 // Y up, facing +Z, feet at y=0, hips over the origin, and roughly
@@ -135,10 +136,19 @@ export function createGenericHumanoid(
     return p;
   };
   // Create in parent-first order (HUMANOID_PARENT is declared so).
+  // Proxy names are prefixed: AnimationMixer binds tracks by node
+  // name search from the scene root, and a model whose real bones
+  // are already named hips/spine/neck/head (Blender VRM-addon
+  // normalized rigs exported to glTF) would otherwise capture the
+  // hips/spine/neck/head tracks itself. update() then overwrote
+  // those real bones from the untouched proxies every frame, so
+  // the waist stayed fixed and the head never moved while limbs
+  // (whose real names differ) animated normally. Every motion
+  // loader names its tracks from node.name, so the prefix is safe.
   for (const name of Object.keys(HUMANOID_PARENT)) {
     if (!present.has(name)) continue;
     const node = new THREE.Object3D();
-    node.name = name;
+    node.name = 'normalized_' + name;
     const parentName = proxyParentName(name);
     (parentName ? proxies[parentName] : proxyRoot).add(node);
     proxies[name] = node;
@@ -149,7 +159,7 @@ export function createGenericHumanoid(
   for (const name of present) {
     if (proxies[name]) continue;
     const node = new THREE.Object3D();
-    node.name = name;
+    node.name = 'normalized_' + name;
     const side = name.startsWith('left') ? 'leftHand' : 'rightHand';
     (proxies[side] || proxyRoot).add(node);
     proxies[name] = node;
@@ -366,14 +376,33 @@ export function createGenericHumanoid(
       scene.updateMatrixWorld(true);
     }
   }
+  // The renderer eases scene.position.y for lounge perch lift; it
+  // must ease around this resting height, not around 0, or the
+  // grounding shift above decays away within a second.
+  scene.userData.baseY = scene.position.y;
+
+  const morphMeshes = [];
+  scene.traverse((o) => {
+    if (o.isMesh && o.morphTargetDictionary
+      && Object.keys(o.morphTargetDictionary).length) morphMeshes.push(o);
+  });
+  const expressionManager = morphMeshes.length
+    ? createMorphExpressionManager(morphMeshes) : null;
 
   return {
     scene,
     humanoid: {
       getNormalizedBoneNode: (name) => proxies[name] || null,
       getRawBoneNode: (name) => realBones[name] || null,
+      // three-vrm-animation reads normalizedRestPose.hips.position
+      // to scale VRMA hips translation; without it VRMA motions
+      // throw on generic models.
+      normalizedRestPose: {
+        hips: { position: proxyHipsRestPosition.toArray() },
+      },
     },
-    expressionManager: null,
+    expressionManager: expressionManager?._mapped.length
+      ? expressionManager : null,
     lookAt: null,
     springBoneManager: null,
     meta: { metaVersion: '1', generic: true, scheme: detection.scheme },

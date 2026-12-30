@@ -1,14 +1,19 @@
-// PMX morph -> VRM expression mapping (see pmx-model.js).
-// Standard MMD morph names -> VRM expression names the renderer
-// drives (blink / aa for lip-sync / emotion presets).
+// Morph -> VRM expression mapping for generic models (PMX morphs,
+// glTF/FBX shape keys). Standard MMD morph names and the English
+// names Blender/VRM exports use (aa/ih/ou/ee/oh, blink, smile...)
+// -> VRM expression names the renderer drives (blink / aa for
+// lip-sync / emotion presets).
 export const PMX_MORPH_MAP = {
-  blink: ['まばたき', '瞬き', 'blink'],
+  blink: ['まばたき', '瞬き', 'blink', 'blink.L', 'blink.R',
+    'brink.L', 'brink.R', 'blinkLeft', 'blinkRight'],
+  blinkLeft: ['blink.L', 'brink.L', 'blinkLeft'],
+  blinkRight: ['blink.R', 'brink.R', 'blinkRight'],
   aa: ['あ', 'aa'],
   ih: ['い', 'ih'],
   ou: ['う', 'ou'],
   ee: ['え', 'ee'],
   oh: ['お', 'oh'],
-  happy: ['笑い', 'にこり', 'happy'],
+  happy: ['笑い', 'にこり', 'happy', 'smile'],
   angry: ['怒り', 'angry'],
   sad: ['困る', '悲しい', 'sad'],
   surprised: ['驚き', 'surprised'],
@@ -49,29 +54,46 @@ export function initAmmo() {
   return ammoPromise;
 }
 
-// Thin expressionManager-compatible wrapper over PMX morphs.
-export function createMorphExpressionManager(mesh) {
-  const dict = mesh.morphTargetDictionary || {};
-  const influences = mesh.morphTargetInfluences || [];
-  const indexByExpression = {};
-  for (const [expr, names] of Object.entries(PMX_MORPH_MAP)) {
-    for (const name of names) {
-      if (name in dict) { indexByExpression[expr] = dict[name]; break; }
+// Thin expressionManager-compatible wrapper over morph targets.
+// Accepts one mesh (PMX: every morph lives on the single skinned
+// mesh) or several (glTF: face parts split across meshes, each
+// carrying its own aa/blink/... shape keys). Every matching target
+// on every mesh is driven, except blink on a mesh that has both a
+// combined 'blink' and per-eye 'blink.L/R': driving both would
+// double-close the eyes, so the combined one wins per mesh.
+export function createMorphExpressionManager(meshOrMeshes) {
+  const meshes = (Array.isArray(meshOrMeshes)
+    ? meshOrMeshes : [meshOrMeshes])
+    .filter((m) => m?.morphTargetDictionary && m?.morphTargetInfluences);
+  const targetsByExpression = {};
+  for (const mesh of meshes) {
+    const dict = mesh.morphTargetDictionary;
+    for (const [expr, names] of Object.entries(PMX_MORPH_MAP)) {
+      let present = names.filter((name) => name in dict);
+      if (expr === 'blink' && present.some((n) => n === 'blink' || n === 'まばたき' || n === '瞬き')) {
+        present = present.filter((n) => n === 'blink' || n === 'まばたき' || n === '瞬き');
+      }
+      for (const name of present) {
+        (targetsByExpression[expr] ||= []).push({
+          influences: mesh.morphTargetInfluences, index: dict[name],
+        });
+      }
     }
   }
   const values = {};
   return {
     getExpression(name) {
-      return name in indexByExpression ? { expressionName: name } : null;
+      return targetsByExpression[name]?.length
+        ? { expressionName: name } : null;
     },
     setValue(name, value) {
       values[name] = value;
-      const i = indexByExpression[name];
-      if (i !== undefined) influences[i] = value;
+      for (const t of targetsByExpression[name] || []) {
+        t.influences[t.index] = value;
+      }
     },
     getValue(name) { return values[name] ?? 0; },
     update() {},
-    _mapped: Object.keys(indexByExpression),
+    _mapped: Object.keys(targetsByExpression),
   };
 }
-

@@ -844,7 +844,8 @@ renderer.setAnimationLoop(() => {
     } catch {}
     // Lounge motions sit low in frame; lift the model while lounging.
     try {
-      const wantY = perchMode === 'lounge' ? 0.55 : 0;
+      const wantY = (currentVrm.scene.userData.baseY || 0)
+        + (perchMode === 'lounge' ? 0.55 : 0);
       currentVrm.scene.position.y += (wantY - currentVrm.scene.position.y) * 0.08;
     } catch {}
     currentVrm.update(delta);

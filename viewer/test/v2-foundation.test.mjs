@@ -354,7 +354,7 @@ test('generic adapter transfers finger motion through the chain', () => {
   // Proxy chain mirrors the real chain, not flat under the hand.
   const proxyIntermediate = adapter.humanoid
     .getNormalizedBoneNode('leftIndexIntermediate');
-  assert.equal(proxyIntermediate.parent.name, 'leftIndexProximal');
+  assert.equal(proxyIntermediate.parent.name, 'normalized_leftIndexProximal');
   // Curl only the proximal joint; intermediate/distal real bones
   // must follow through the chain even with no track of their own.
   adapter.humanoid.getNormalizedBoneNode('leftIndexProximal')
@@ -591,4 +591,64 @@ test('pmx material conversion keeps colours from washing out', () => {
   // Non-MMD materials pass through untouched.
   const other = new THREE.MeshBasicMaterial();
   assert.equal(toWebGLMaterial(other), other);
+});
+
+test('generic adapter: proxy names do not collide with real bone names', () => {
+  // Blender VRM-addon normalized rigs exported to glTF have real
+  // bones literally named hips/spine/neck/head. AnimationMixer
+  // binds tracks by name search, so proxies named the same lost
+  // the hips/spine/neck/head tracks to the real bones, and
+  // update() overwrote them from the untouched proxies: waist
+  // fixed, head frozen, limbs fine.
+  const { scene, bones } = buildGenericScene();
+  for (const [from, to] of [['Hips', 'hips'], ['Spine', 'spine'],
+    ['Chest', 'chest'], ['Neck', 'neck'], ['Head', 'head']]) {
+    bones[from].name = to;
+  }
+  // Shape keys split across face meshes, as Blender exports them.
+  const face = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1));
+  face.morphTargetDictionary = { 'blink.L': 0, 'blink.R': 1, aa: 2, smile: 3 };
+  face.morphTargetInfluences = [0, 0, 0, 0];
+  const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1));
+  eyes.morphTargetDictionary = { blink: 0, 'blink.L': 1, 'blink.R': 2 };
+  eyes.morphTargetInfluences = [0, 0, 0];
+  scene.add(face, eyes);
+  const adapter = createGenericHumanoid(scene, 'model.glb');
+  const proxyHead = adapter.humanoid.getNormalizedBoneNode('head');
+  const proxyHips = adapter.humanoid.getNormalizedBoneNode('hips');
+  assert.notEqual(proxyHead.name, 'head');
+  assert.equal(scene.getObjectByName(proxyHead.name), proxyHead);
+  assert.equal(scene.getObjectByName(proxyHips.name), proxyHips);
+  // A mixer clip named from proxy node names (as every motion
+  // loader builds it) must reach the proxies, not the real bones.
+  const headQ = new THREE.Quaternion()
+    .setFromEuler(new THREE.Euler(0, 0.8, 0));
+  const clip = new THREE.AnimationClip('test', 1, [
+    new THREE.QuaternionKeyframeTrack(`${proxyHead.name}.quaternion`,
+      [0], [headQ.x, headQ.y, headQ.z, headQ.w]),
+    new THREE.VectorKeyframeTrack(`${proxyHips.name}.position`,
+      [0], [0, proxyHips.position.y - 0.2, 0]),
+  ]);
+  const mixer = new THREE.AnimationMixer(adapter.scene);
+  mixer.clipAction(clip).play();
+  mixer.update(0);
+  adapter.update();
+  scene.updateMatrixWorld(true);
+  const hips = bones.Hips.getWorldPosition(new THREE.Vector3());
+  assert.ok(Math.abs(hips.y - 0.75) < 1e-6, `hips ${hips.toArray()}`);
+  const headWorld = bones.Head.getWorldQuaternion(new THREE.Quaternion());
+  assert.ok(headWorld.angleTo(headQ) < 1e-5,
+    `head angle ${headWorld.angleTo(headQ)}`);
+  // Shape keys: blink drives per-eye keys on the face mesh and
+  // only the combined key on the eye mesh (no double-close);
+  // aa/smile map to aa/happy.
+  const em = adapter.expressionManager;
+  assert.ok(em);
+  em.setValue('blink', 1);
+  em.setValue('aa', 0.5);
+  em.setValue('happy', 0.8);
+  assert.deepEqual(face.morphTargetInfluences, [1, 1, 0.5, 0.8]);
+  assert.deepEqual(eyes.morphTargetInfluences, [1, 0, 0]);
+  // VRMA track creation reads this; must exist for generic models.
+  assert.ok(adapter.humanoid.normalizedRestPose.hips.position[1] > 0);
 });
