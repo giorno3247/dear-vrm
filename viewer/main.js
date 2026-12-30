@@ -1038,6 +1038,14 @@ ipcMain.handle('vroid:use', async (_e, modelId) => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
+// Shared by the quick menu and the tray menu: the tray entry is the
+// rescue path when the model has wandered off-screen and cannot be
+// right-clicked to open the quick menu.
+function setCameraAdjust(checked) {
+  applySettings({ cameraAdjust: checked });
+  if (!checked && win && !win.isDestroyed()) win.webContents.send('camera:save');
+}
+
 ipcMain.on('avatar:quick-menu', async () => {
   const menu = Menu.buildFromTemplate([
     {
@@ -1061,7 +1069,7 @@ ipcMain.on('avatar:quick-menu', async () => {
       submenu: [
         {
           label: 'カメラ調整モード', type: 'checkbox', checked: !!settings.cameraAdjust,
-          click: (item) => { applySettings({ cameraAdjust: item.checked }); if (!item.checked && win) win.webContents.send('camera:save'); },
+          click: (item) => setCameraAdjust(item.checked),
         },
         {
           label: 'カメラ位置リセット',
@@ -2168,6 +2176,12 @@ function rebuildTrayMenu() {
           click: (item) => applySettings({ muted: item.checked }),
         },
         { type: 'separator' },
+        {
+          label: 'カメラ調整モード',
+          type: 'checkbox',
+          checked: !!settings.cameraAdjust,
+          click: (item) => setCameraAdjust(item.checked),
+        },
         {
           label: 'カメラ位置を保存',
           click: () => { if (win) win.webContents.send('camera:save'); },
