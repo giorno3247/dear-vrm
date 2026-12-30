@@ -4,11 +4,17 @@ import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadMixamoAnimation, mirrorAnimationClip } from './mixamo.js';
 import { isVrmaUrl, loadVrmaAnimation } from './vrma.js';
+import { isVmdUrl, loadVmdAnimation } from './vmd.js';
+import { isPmxUrl, loadPmxModel } from './pmx-model.js';
+import { createGenericHumanoid } from './generic-model.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 
-// Motions can be FBX (Mixamo / Blender) or VRMA (VRM Animation);
-// the file extension decides which loader runs.
+// Motions can be FBX (Mixamo / Blender), VRMA (VRM Animation) or
+// VMD (MMD motion); the file extension decides which loader runs.
 function loadMotionAnimation(url, vrm) {
-  return isVrmaUrl(url) ? loadVrmaAnimation(url, vrm) : loadMixamoAnimation(url, vrm);
+  if (isVrmaUrl(url)) return loadVrmaAnimation(url, vrm);
+  if (isVmdUrl(url)) return loadVmdAnimation(url, vrm);
+  return loadMixamoAnimation(url, vrm);
 }
 
 const DOWN = new THREE.Vector3(0, -1, 0);
@@ -108,6 +114,56 @@ window.addEventListener('pointerup', () => {
 // Dragging the avatar herself moves the window and plays Hanging Idle;
 // dragging empty space still orbits the camera.
 const raycaster = new THREE.Raycaster();
+// Mesh raycast alone misses parts of skinned models: three.js tests
+// the bind-pose geometry, so once bones move the visible body away
+// from bind pose (PMX lower body, raised arms), clicks on the
+// rendered upper body can fall through. Also test the ray against
+// humanoid bone segments in world space, which follow the pose.
+const HIT_SEGMENTS = [
+  ['hips', 'spine', 0.16], ['spine', 'chest', 0.16],
+  ['chest', 'upperChest', 0.16], ['upperChest', 'neck', 0.15],
+  ['neck', 'head', 0.14],
+  ['leftShoulder', 'leftUpperArm', 0.09],
+  ['leftUpperArm', 'leftLowerArm', 0.08],
+  ['leftLowerArm', 'leftHand', 0.07],
+  ['rightShoulder', 'rightUpperArm', 0.09],
+  ['rightUpperArm', 'rightLowerArm', 0.08],
+  ['rightLowerArm', 'rightHand', 0.07],
+  ['leftUpperLeg', 'leftLowerLeg', 0.11],
+  ['leftLowerLeg', 'leftFoot', 0.09],
+  ['rightUpperLeg', 'rightLowerLeg', 0.11],
+  ['rightLowerLeg', 'rightFoot', 0.09],
+];
+function hitModel(ndc) {
+  if (!currentVrm) return false;
+  raycaster.setFromCamera(ndc, camera);
+  if (raycaster.intersectObject(currentVrm.scene, true).length > 0) return true;
+  const humanoid = currentVrm.humanoid;
+  if (!humanoid) return false;
+  const boneNode = (name) =>
+    humanoid.getRawBoneNode?.(name) || humanoid.getNormalizedBoneNode?.(name);
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const closest = new THREE.Vector3();
+  for (const [from, to, radius] of HIT_SEGMENTS) {
+    const na = boneNode(from);
+    const nb = boneNode(to);
+    if (!na || !nb) continue;
+    na.getWorldPosition(a);
+    nb.getWorldPosition(b);
+    if (raycaster.ray.distanceSqToSegment(a, b, null, closest) < radius * radius) {
+      return true;
+    }
+  }
+  // Head sphere above the neck->head segment end.
+  const head = boneNode('head');
+  if (head) {
+    head.getWorldPosition(a);
+    a.y += 0.09;
+    if (raycaster.ray.distanceSqToPoint(a) < 0.14 * 0.14) return true;
+  }
+  return false;
+}
 let lastScreen = null;
 let leftClickCandidate = null;
 let dragTimer = null;
@@ -158,8 +214,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     (e.clientX / window.innerWidth) * 2 - 1,
     -(e.clientY / window.innerHeight) * 2 + 1,
   );
-  raycaster.setFromCamera(ndc, camera);
-  if (raycaster.intersectObject(currentVrm.scene, true).length > 0) {
+  if (hitModel(ndc)) {
     controls.enabled = false;
     leftClickCandidate = { x: e.screenX, y: e.screenY, time: performance.now() };
     pendingDrag = { x: e.screenX, y: e.screenY, pointerId: e.pointerId };
@@ -236,8 +291,7 @@ window.addEventListener('pointerdown', (e) => {
     (e.clientX / window.innerWidth) * 2 - 1,
     -(e.clientY / window.innerHeight) * 2 + 1,
   );
-  raycaster.setFromCamera(ndc, camera);
-  if (raycaster.intersectObject(currentVrm.scene, true).length > 0) {
+  if (hitModel(ndc)) {
     e.preventDefault();
     e.stopPropagation();
     window.viewerConfig?.quickMenu?.();
@@ -274,8 +328,7 @@ window.addEventListener('pointermove', (e) => {
       (e.clientX / window.innerWidth) * 2 - 1,
       -(e.clientY / window.innerHeight) * 2 + 1,
     );
-    raycaster.setFromCamera(ndc, camera);
-    hit = raycaster.intersectObject(currentVrm.scene, true).length > 0;
+    hit = hitModel(ndc);
   } else if (appSettings.cameraAdjust) {
     hit = true;
   }
@@ -474,15 +527,45 @@ const clock = new THREE.Clock();
 async function init() {
   window.viewerConfig?.logError?.('init start vrm=' + vrmUrl);
   if (!vrmUrl) throw new Error('VRMパスが指定されていない');
-  const loader = new GLTFLoader();
-  loader.register((parser) => new VRMLoaderPlugin(parser));
-  const gltf = await loader.loadAsync(vrmUrl);
-  const vrm = gltf.userData.vrm;
-  if (!vrm) throw new Error('VRMとして読み込めなかった');
+  // Model format by extension: .vrm (default), .pmx (MMD, Bullet
+  // physics for hair/skirt), .glb/.gltf/.fbx humanoid models via
+  // the generic adapter. Non-humanoid models throw a clear error.
+  let vrm;
+  if (isPmxUrl(vrmUrl)) {
+    vrm = await loadPmxModel(vrmUrl, {
+      log: (m) => window.viewerConfig?.logError?.(m),
+    });
+  } else if (/\.(glb|gltf|fbx)($|[?#])/i.test(vrmUrl)) {
+    const label = vrmUrl.split('/').pop();
+    let loaded;
+    if (/\.fbx($|[?#])/i.test(vrmUrl)) {
+      // Some FBX exports (Renderpeople) reference textures under a
+      // Maya 'sourceimages' folder that does not ship with the model;
+      // the textures sit in a sibling 'tex' folder instead.
+      const manager = new THREE.LoadingManager();
+      manager.setURLModifier((url) => {
+        if (/sourceimages[\\/]/i.test(url)) {
+          const base = url.split(/[\\/]/).pop();
+          return vrmUrl.replace(/[^/]+$/, 'tex/' + base);
+        }
+        return url;
+      });
+      loaded = await new FBXLoader(manager).loadAsync(vrmUrl);
+    } else {
+      loaded = (await new GLTFLoader().loadAsync(vrmUrl)).scene;
+    }
+    vrm = createGenericHumanoid(loaded, label, { normalize: true });
+  } else {
+    const loader = new GLTFLoader();
+    loader.register((parser) => new VRMLoaderPlugin(parser));
+    const gltf = await loader.loadAsync(vrmUrl);
+    vrm = gltf.userData.vrm;
+    if (!vrm) throw new Error('VRMとして読み込めなかった');
+    VRMUtils.removeUnnecessaryVertices(gltf.scene);
+    VRMUtils.combineSkeletons(gltf.scene);
+    VRMUtils.rotateVRM0(vrm);
+  }
   currentVrm = vrm;
-  VRMUtils.removeUnnecessaryVertices(gltf.scene);
-  VRMUtils.combineSkeletons(gltf.scene);
-  VRMUtils.rotateVRM0(vrm);
   vrm.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   scene.add(vrm.scene);
   window.viewerConfig?.logError?.('vrm loaded metaVersion=' + (vrm.meta?.metaVersion) + ' scene children=' + vrm.scene.children.length);
@@ -604,7 +687,8 @@ async function init() {
 
 init().catch((err) => {
   console.error(err);
-  window.viewerConfig?.logError?.('init failed vrm=' + vrmUrl + ' err=' + (err && err.message));
+  window.viewerConfig?.logError?.('init failed vrm=' + vrmUrl + ' err=' + (err && err.message)
+    + (err?.boneNames ? ' bones=[' + err.boneNames.join(',') + ']' : ''));
   statusEl.style.display = 'block';
   setStatus('エラー: ' + err.message + '（モデルファイルを確認してください）');
 });

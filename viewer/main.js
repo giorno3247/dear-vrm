@@ -751,11 +751,11 @@ ipcMain.handle('settings:pick-game-exe', async () => {
   return { name: path.basename(full, path.extname(full)), exe: path.basename(full) };
 });
 ipcMain.handle('settings:pick-vrm', async () => {
-  const r = await dialog.showOpenDialog({ title: 'VRMモデルを選ぶ', properties: ['openFile'], filters: [{ name: 'VRM', extensions: ['vrm'] }] });
+  const r = await dialog.showOpenDialog({ title: 'モデルを選ぶ', properties: ['openFile'], filters: [{ name: 'モデル', extensions: ['vrm', 'pmx', 'glb', 'gltf', 'fbx'] }, { name: 'すべてのファイル', extensions: ['*'] }] });
   return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
 });
 async function pickCharacter() {
-  const r = await dialog.showOpenDialog({ title: 'VRMモデルを選ぶ', properties: ['openFile'], filters: [{ name: 'VRM', extensions: ['vrm'] }] });
+  const r = await dialog.showOpenDialog({ title: 'モデルを選ぶ', properties: ['openFile'], filters: [{ name: 'モデル', extensions: ['vrm', 'pmx', 'glb', 'gltf', 'fbx'] }, { name: 'すべてのファイル', extensions: ['*'] }] });
   if (!r.canceled && r.filePaths[0]) {
     applySettings({ vrmPath: r.filePaths[0], vroidModelId: '' });
     restartApp();

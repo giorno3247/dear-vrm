@@ -15,6 +15,9 @@ Components:
   - @pixiv/three-vrm, @pixiv/three-vrm-animation and their @pixiv/*
     sub-packages (MIT License)
   - uiohook-napi (MIT License)
+  - @takahirox/three-mmd and mmd-parser (MIT License)
+  - Bullet Physics via Ammo.js WASM bundled with
+    @takahirox/three-mmd (zlib License; Emscripten runtime MIT/NCSA)
   - libuiohook, bundled inside uiohook-napi
     (GNU Lesser General Public License, version 3 or later)
   - whisper.cpp / ggml (MIT License)

@@ -2,7 +2,8 @@
   "dependencies": {
     "@pixiv/three-vrm": "^3.4.1",
     "@pixiv/three-vrm-animation": "3.6.1",
-    "three": "^0.180.0",
+    "@takahirox/three-mmd": "^0.1.4",
+    "three": "^0.186.1",
     "uiohook-napi": "^1.5.5"
   },
   "description": "Dear VRM: a desktop VRM character you can chat with",
@@ -14,9 +15,10 @@
   "name": "dear-vrm",
   "private": true,
   "scripts": {
-    "check": "node --check main.js && node --check settings.js && node --check vram-detection.js && node --check motion-seeding.js && node --check motion-files.js && node --check user-folders.js && node --check src/renderer.js && node --check src/mixamo.js && node --check src/vrma.js",
+    "check": "node --check main.js && node --check settings.js && node --check vram-detection.js && node --check motion-seeding.js && node --check motion-files.js && node --check user-folders.js && node --check src/renderer.js && node --check src/mixamo.js && node --check src/vrma.js && node --check src/humanoid-bones.js && node --check src/vmd.js && node --check src/generic-model.js && node --check src/pmx-model.js && node --check src/pmx-morphs.js",
     "start": "electron .",
-    "dist": "electron-builder --win nsis"
+    "dist": "electron-builder --win nsis",
+    "test": "node --test test/*.test.mjs"
   },
   "version": "1.9.0",
   "build": {

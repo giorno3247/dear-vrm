@@ -4,6 +4,7 @@
 // e.g. motions made in Blender on a VRM model's armature.
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { BONE_NAME_MAP } from './humanoid-bones.js';
 
 const mixamoVRMRigMap = {
   mixamorigHips: 'hips',
@@ -143,7 +144,10 @@ for (const [suffix, side] of [['L', 'left'], ['R', 'right']]) {
   }
 }
 
-const rigMap = { ...mixamoVRMRigMap, ...vrmBoneRigMap, ...normalizedBoneRigMap };
+// All known naming schemes (Mixamo / Unity / Unreal / VRM standard /
+// normalized / MMD) from humanoid-bones.js. The three maps above are
+// kept for the rest-pose special cases below.
+const rigMap = { ...BONE_NAME_MAP };
 
 // Blender's FBX export writes the posed armature into the bone nodes, so
 // for normalized-name rigs the bind pose is NOT the rest pose: retargeting
@@ -443,6 +447,19 @@ export async function loadMixamoAnimation(url, vrm) {
       const isVrm0 = vrm.meta?.metaVersion === '0';
       const values = Array.from(track.values, (v, i) =>
         (isVrm0 && i % 3 !== 1 ? -v : v) * scale);
+      if (vrm.meta?.generic) {
+        // Generic models (PMX/glTF/FBX) can rest at a very different
+        // hips height from the motion's source rig. Rebase the
+        // absolute track onto the target's rest hips position so
+        // only the motion's deviation carries over.
+        const src = mixamoRigNode.position;
+        const dst = vrmNode.position;
+        for (let i = 0; i < values.length; i += 3) {
+          values[i] += dst.x - src.x * scale * (isVrm0 ? -1 : 1);
+          values[i + 1] += dst.y - src.y * scale;
+          values[i + 2] += dst.z - src.z * scale * (isVrm0 ? -1 : 1);
+        }
+      }
       tracks.push(new THREE.VectorKeyframeTrack(
         `${vrmNode.name}.${propertyName}`, track.times, values,
       ));

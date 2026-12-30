@@ -1,6 +1,7 @@
 // Resolve a motion slot (e.g. Idle01) to a file in the motions
-// folder. A slot can be filled by an FBX (Mixamo / Blender) or a
-// VRMA (VRM Animation) file with the same base name.
+// folder. A slot can be filled by an FBX (Mixamo / Blender), a
+// VRMA (VRM Animation) or a VMD (MMD motion) file with the same
+// base name. VRMA and VMD both win over FBX for the reason below.
 //
 // When both exist the VRMA wins: the bundled FBX motions are seeded
 // into the folder on first run, so an FBX is almost always present,
@@ -13,7 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const MOTION_EXTENSIONS = ['.vrma', '.fbx'];
+const MOTION_EXTENSIONS = ['.vrma', '.vmd', '.fbx'];
 
 // names: base names without extension, in priority order.
 // Returns the full path of the first existing file, or null.
