@@ -758,6 +758,44 @@ test('generic sway: guesses hair/skirt chains, excludes eyes and limbs', () => {
   assert.ok(hair1.quaternion.angleTo(new THREE.Quaternion()) < 1e-6);
 });
 
+test('generic sway: FBX nested skeleton copies are not sway joints', () => {
+  // FBXLoader duplicates the skeleton per skinned mesh, nesting
+  // each copy inside the original bone at the same position
+  // (head/head/..., hair_01/hair_01/...). Those copies filled
+  // the joint cap and gave joints zero-length tails, so FBX
+  // models never swayed.
+  const { scene, bones } = buildGenericScene();
+  const add = (name, parent, pos) => {
+    const b = new THREE.Bone();
+    b.name = name;
+    b.position.fromArray(pos);
+    parent.add(b);
+    return b;
+  };
+  const hair1 = add('hair_01', bones.Head, [0, 0.1, -0.05]);
+  const hair2 = add('hair_02', hair1, [0, -0.15, -0.02]);
+  add('hair_03', hair2, [0, -0.15, 0]);
+  // Nested copies like FBXLoader produces, incl. a copy of the
+  // mapped head bone itself hanging off the head.
+  const headCopy = add(bones.Head.name, bones.Head, [0, 0, 0]);
+  const hair1Copy = add('hair_01', hair1, [0, 0, 0]);
+  add('hair_02', hair1Copy, [0, -0.15, -0.02]);
+  add('hair_01', headCopy, [0, 0.1, -0.05]);
+  const adapter = createGenericHumanoid(scene, 'model.fbx', { sway: true });
+  assert.deepEqual(
+    [...adapter.swayBoneNames].sort(),
+    ['hair_01', 'hair_02', 'hair_03'],
+  );
+  adapter.humanoid.getNormalizedBoneNode('head').rotation.y = 0.8;
+  let hairAngle = 0;
+  for (let i = 0; i < 30; i++) {
+    adapter.update(1 / 45);
+    hairAngle = Math.max(
+      hairAngle, hair2.quaternion.angleTo(new THREE.Quaternion()));
+  }
+  assert.ok(hairAngle > 0.01, `hair angle ${hairAngle}`);
+});
+
 test('generic sway: off unless requested (PMX keeps Bullet)', () => {
   const { scene, bones } = buildGenericScene();
   const hair = new THREE.Bone();

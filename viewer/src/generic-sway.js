@@ -36,6 +36,22 @@ const EXCLUDE_NAME = new RegExp([
 const MAX_JOINTS = 400;
 const MAX_DEPTH = 32;
 
+// FBXLoader duplicates the whole skeleton once per skinned mesh,
+// nesting each copy inside the original bone: head/head/head/...,
+// every copy at the same position as its parent, with copies of
+// the whole subtree below. Walking those copies filled the joint
+// cap with duplicates and gave every spring joint a zero-length
+// tail (the same-position copy), so FBX models never swayed.
+// A bone whose ancestor chain already contains its name is such a
+// copy; the canonical bone above it drives all copies through
+// the hierarchy, so copies are skipped everywhere below.
+const isNestedCopy = (bone) => {
+  for (let p = bone.parent; p; p = p.parent) {
+    if (p.isBone && p.name === bone.name) return true;
+  }
+  return false;
+};
+
 // Returns [{ root, bones: [{bone, depth}] }] sway chains.
 export function detectSwayChains(scene, mappedSet, realBones) {
   const anchors = new Set(
@@ -48,7 +64,9 @@ export function detectSwayChains(scene, mappedSet, realBones) {
     let found = mappedSet.has(bone);
     if (!found) {
       for (const child of bone.children) {
-        if (child.isBone && hasMapped(child)) { found = true; break; }
+        if (child.isBone && !isNestedCopy(child) && hasMapped(child)) {
+          found = true; break;
+        }
       }
     }
     subtreeHasMapped.set(bone, found);
@@ -58,6 +76,7 @@ export function detectSwayChains(scene, mappedSet, realBones) {
   let total = 0;
   scene.traverse((bone) => {
     if (!bone.isBone || mappedSet.has(bone)) return;
+    if (isNestedCopy(bone)) return;
     if (!anchors.has(bone.parent)) return;
     if (hasMapped(bone)) return;
     if (EXCLUDE_NAME.test(bone.name)) return;
@@ -67,7 +86,9 @@ export function detectSwayChains(scene, mappedSet, realBones) {
       if (EXCLUDE_NAME.test(b.name)) return;
       bones.push({ bone: b, depth });
       for (const child of b.children) {
-        if (child.isBone && !mappedSet.has(child)) walk(child, depth + 1);
+        if (child.isBone && !mappedSet.has(child) && !isNestedCopy(child)) {
+          walk(child, depth + 1);
+        }
       }
     };
     walk(bone, 0);
