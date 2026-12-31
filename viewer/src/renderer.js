@@ -8,7 +8,7 @@ import { isVmdUrl, loadVmdAnimation } from './vmd.js';
 import { isPmxUrl, loadPmxModel } from './pmx-model.js';
 import { createGenericHumanoid } from './generic-model.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { createFbxTextureLoader, pruneUnloadedTextures } from './fbx-textures.js';
+import { createFbxTextureLoader, normalizeFbxMaterials, pruneUnloadedTextures } from './fbx-textures.js';
 
 // Motions can be FBX (Mixamo / Blender), VRMA (VRM Animation) or
 // VMD (MMD motion); the file extension decides which loader runs.
@@ -567,6 +567,9 @@ async function init() {
       manager.addHandler(/\.(png|jpe?g|gif|bmp|webp)$/i, textureLoader);
       const settled = new Promise((resolve) => { manager.onLoad = () => resolve(true); });
       loaded = await new FBXLoader(manager).loadAsync(vrmUrl);
+      // Matte Blender materials arrive with a white specular wash
+      // (shininess 0) that blows the model out under these lights.
+      normalizeFbxMaterials(loaded);
       const didSettle = await Promise.race([
         settled,
         new Promise((resolve) => { setTimeout(() => resolve(false), 10000); }),

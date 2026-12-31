@@ -675,7 +675,38 @@ test('generic adapter: hips sway not amplified by FBX armature scale', () => {
     `hips ${before} -> ${after}`);
 });
 
-import { textureCandidateUrls, pruneUnloadedTextures } from '../src/fbx-textures.js';
+import { textureCandidateUrls, pruneUnloadedTextures, normalizeFbxMaterials } from '../src/fbx-textures.js';
+
+test('fbx materials: matte specular wash tamed, alpha-only map reused', () => {
+  // Blender matte export (nanachi): specular 0xcccccc, shininess 0
+  // adds an angle-independent white wash under the scene lights.
+  const matte = new THREE.MeshPhongMaterial({
+    name: 'body', color: 0xcccccc, specular: 0xcccccc, shininess: 0,
+    map: new THREE.Texture(), transparent: true,
+  });
+  const hair = new THREE.MeshPhongMaterial({
+    name: 'hair', color: 0xcccccc, specular: 0xcccccc, shininess: 0,
+    transparent: true,
+  });
+  hair.alphaMap = new THREE.Texture();
+  const glossy = new THREE.MeshPhongMaterial({
+    name: 'glossy', specular: 0xcccccc, shininess: 40,
+  });
+  const root = new THREE.Group();
+  root.add(
+    new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), matte),
+    new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), [hair, glossy, matte]),
+  );
+  assert.equal(normalizeFbxMaterials(root), 2);
+  assert.ok(matte.specular.r < 0.1, `specular ${matte.specular.r}`);
+  assert.equal(matte.side, THREE.DoubleSide);
+  // Colour image that only fed Alpha becomes the map too.
+  assert.equal(hair.map, hair.alphaMap);
+  assert.equal(hair.map.colorSpace, THREE.SRGBColorSpace);
+  // Genuinely glossy materials keep their specular and side.
+  assert.ok(glossy.specular.r > 0.5);
+  assert.equal(glossy.side, THREE.FrontSide);
+});
 
 test('fbx textures: missing external maps prune to diffuse, not black', () => {
   // Blender FBX without embedded/copied textures references

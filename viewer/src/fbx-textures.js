@@ -69,6 +69,59 @@ export function createFbxTextureLoader(manager) {
   return loader;
 }
 
+// Normalise FBX Phong materials for the MToon-tuned scene lights.
+//
+// Blender FBX exports of matte materials (Principled roughness 1,
+// specular 0 -- nanachi export2.fbx) arrive as MeshPhongMaterial
+// with specular 0xcccccc and shininess 0. A zero shininess makes
+// the Blinn specular term angle-independent, so a strong white
+// wash is added over every front-facing texel and the model looks
+// blown out / colourless even though its textures loaded fine.
+// Tame the specular only in that matte case; genuinely glossy
+// materials (shininess >= 1) keep theirs.
+//
+// Two more Blender-export quirks from the same model:
+// - Hair/eye materials whose image feeds only the Principled
+//   Alpha socket (colour goes through nodes the FBX exporter
+//   cannot follow) arrive with an alphaMap but no map, rendering
+//   flat diffuse grey. The alpha image is the colour image, so
+//   reuse it as the map.
+// - Transparent materials (hair cards etc.) arrive FrontSide;
+//   Blender had backface culling off (the glb export is
+//   doubleSided), so single-sided cards show holes. Match it.
+export function normalizeFbxMaterials(root) {
+  const seen = new Set();
+  let changed = 0;
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const mat of mats) {
+      if (!mat || seen.has(mat)) continue;
+      seen.add(mat);
+      let touched = false;
+      if (mat.isMeshPhongMaterial && (mat.shininess ?? 0) < 1
+          && mat.specular) {
+        mat.specular.multiplyScalar(0.08);
+        touched = true;
+      }
+      if (!mat.map && mat.alphaMap) {
+        mat.map = mat.alphaMap;
+        mat.map.colorSpace = THREE.SRGBColorSpace;
+        touched = true;
+      }
+      if (mat.transparent && mat.side === THREE.FrontSide) {
+        mat.side = THREE.DoubleSide;
+        touched = true;
+      }
+      if (touched) {
+        mat.needsUpdate = true;
+        changed++;
+      }
+    }
+  });
+  return changed;
+}
+
 const MAP_SLOTS = [
   'map', 'alphaMap', 'emissiveMap', 'specularMap', 'normalMap',
   'bumpMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'lightMap',
