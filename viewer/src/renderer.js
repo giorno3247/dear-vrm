@@ -7,6 +7,7 @@ import { isVrmaUrl, loadVrmaAnimation } from './vrma.js';
 import { isVmdUrl, loadVmdAnimation } from './vmd.js';
 import { isPmxUrl, loadPmxModel } from './pmx-model.js';
 import { createGenericHumanoid } from './generic-model.js';
+import { createToonToggle } from './generic-toon.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { createFbxTextureLoader, fillGuessedTextures, normalizeFbxMaterials, pruneUnloadedTextures, tameTexturelessFbxMaterials } from './fbx-textures.js';
 
@@ -490,13 +491,19 @@ function applyBubblePosition() {
   bubble.classList.toggle('bubble-bottom-alone', bubbleBottom && chatTop);
   bubble.classList.toggle('bubble-below-chat', !bubbleBottom && chatTop);
 }
+let toonToggle = null;
+function applyToonSetting() {
+  // Experimental lilToon-style display; only converted models
+  // with a dear-vrm-toon.json sidecar are affected.
+  try { toonToggle?.setEnabled(appSettings.genericToon === true); } catch {}
+}
 function applySwaySetting() {
   // Generic glTF/FBX sway retrofit; VRM/PMX models have no
   // setSwayEnabled and keep their authored physics.
   try { currentVrm?.setSwayEnabled?.(appSettings.genericSway !== false); } catch {}
 }
 window.viewerConfig?.getSettings?.().then((s) => {
-  if (s) { appSettings = s; applyBubblePosition(); applyChatbar(); applyBrightness(); applyShadow(); applyFont(); applySwaySetting(); controls.enabled = !!s.cameraAdjust; }
+  if (s) { appSettings = s; applyBubblePosition(); applyChatbar(); applyBrightness(); applyShadow(); applyFont(); applySwaySetting(); applyToonSetting(); controls.enabled = !!s.cameraAdjust; }
 }).catch(() => {});
 window.viewerConfig?.onSettingsChanged?.((s) => {
   const wasGame = appSettings.gameModeActive;
@@ -507,6 +514,7 @@ window.viewerConfig?.onSettingsChanged?.((s) => {
   applyShadow();
   applyFont();
   applySwaySetting();
+  applyToonSetting();
   controls.enabled = !!s.cameraAdjust && !draggingAvatar;
   if (s.gameModeActive && !wasGame) {
     idleVariantAction = null;
@@ -613,6 +621,17 @@ async function init() {
       loaded = (await new GLTFLoader().loadAsync(vrmUrl)).scene;
     }
     vrm = createGenericHumanoid(loaded, label, { normalize: true, sway: true });
+    // Converted VRChat avatars may carry lilToon values in a
+    // sidecar beside the model (dear-vrm-toon.json).
+    try {
+      const sidecar = await window.viewerConfig?.toonSidecar?.();
+      if (sidecar) {
+        toonToggle = createToonToggle(loaded, sidecar);
+        window.viewerConfig?.logError?.(
+          'generic toon sidecar meshes=' + toonToggle.count);
+        applyToonSetting();
+      }
+    } catch {}
   } else {
     const loader = new GLTFLoader();
     loader.register((parser) => new VRMLoaderPlugin(parser));

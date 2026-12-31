@@ -927,3 +927,35 @@ test('fbx textures: guessed by material name (VRChat .mat colour)', async () => 
   assert.deepEqual(filled2, ['Material.002']);
   assert.ok(cuff.map);
 });
+
+import { createToonToggle } from '../src/generic-toon.js';
+
+test('generic toon: sidecar swaps materials and restores', () => {
+  const root = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshPhongMaterial({ name: 'Body' }));
+  body.name = 'BodyMesh';
+  const other = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshPhongMaterial({ name: 'Unrelated' }));
+  root.add(body, other);
+  const toggle = createToonToggle(root, {
+    materials: {
+      Body: {
+        useShadow: 1, shadowColor: [0.82, 0.76, 0.85],
+        useRim: 1, rimColor: [0.5, 0.46, 0.42], rimBorder: 0.75,
+      },
+    },
+    meshes: {},
+  });
+  assert.equal(toggle.count, 1);
+  const original = body.material;
+  toggle.setEnabled(true);
+  assert.equal(body.material.isMeshToonMaterial, true);
+  assert.equal(other.material.isMeshToonMaterial, undefined);
+  toggle.setEnabled(false);
+  assert.equal(body.material, original);
+  // No sidecar: nothing swaps (existing display untouched).
+  assert.equal(createToonToggle(root, null).count, 0);
+});

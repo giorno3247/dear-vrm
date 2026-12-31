@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('viewerConfig', {
   onWhisperProgress: (cb) => ipcRenderer.on('whisper:progress', (_e, d) => cb(d)),
   // Settings / tray integration
   getSettings: () => ipcRenderer.invoke('settings:get'),
+  toonSidecar: () => ipcRenderer.invoke('model:toon-sidecar'),
   saveSettings: (patch) => ipcRenderer.invoke('settings:save', patch),
   pickFont: () => ipcRenderer.invoke('settings:pick-font'),
   pickTtsServerDir: () => ipcRenderer.invoke('settings:pick-tts-server-dir'),

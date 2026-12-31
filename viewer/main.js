@@ -262,6 +262,8 @@ const DEFAULT_SETTINGS = {
   fps: 45,
   // Guessed sway for generic glTF/FBX models (no authored physics).
   genericSway: true,
+  // Experimental lilToon-style display for converted models.
+  genericToon: false,
   perchLoungeOffset: 110,
   windowSize: 'medium',
   shadow: true,
@@ -601,6 +603,17 @@ setInterval(() => {
   } catch {}
 }, 50);
 ipcMain.handle('settings:get', () => publicSettings());
+ipcMain.handle('model:toon-sidecar', () => {
+  // dear-vrm-toon.json beside the current model file, written
+  // by the unitypackage converter. Null when absent/invalid.
+  try {
+    const p = settings.vrmPath;
+    if (!p) return null;
+    const sidecar = path.join(path.dirname(p), 'dear-vrm-toon.json');
+    const data = JSON.parse(fs.readFileSync(sidecar, 'utf8'));
+    return (data && typeof data === 'object') ? data : null;
+  } catch { return null; }
+});
 // Irodori server process launched by Dear VRM itself. Only this process
 // tree is eligible for auto-stop; a server the user started separately
 // is never stopped by Dear VRM.
@@ -734,7 +747,7 @@ ipcMain.handle('settings:save', (_event, patch) => {
       .filter((g) => g && typeof g.exe === 'string' && g.exe.trim())
       .map((g) => ({ name: String(g.name || g.exe).trim(), exe: g.exe.trim() }));
   }
-  for (const key of ['avatarVisible', 'clickThrough', 'fureaiMode', 'webSearch', 'chatbarVisible', 'shadow', 'alwaysOnTop', 'muted', 'genericSway']) {
+  for (const key of ['avatarVisible', 'clickThrough', 'fureaiMode', 'webSearch', 'chatbarVisible', 'shadow', 'alwaysOnTop', 'muted', 'genericSway', 'genericToon']) {
     if (typeof patch?.[key] === 'boolean') clean[key] = patch[key];
   }
   const vrmChanged = typeof clean.vrmPath === 'string' && clean.vrmPath !== settings.vrmPath;
