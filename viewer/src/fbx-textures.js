@@ -283,7 +283,12 @@ export async function fillGuessedTextures(root, modelUrl, loadTexture) {
   });
   const filled = [];
   for (const mat of mats) {
-    if (mat.map) continue;
+    // A map whose image never loaded (called after the manager
+    // settled) is as untextured as no map: YUI's Material.001
+    // references Customization_LIGHT.png, which is not beside
+    // the model, so it pruned to grey cuffs/collar. Guess for it
+    // too instead of giving up.
+    if (mat.map?.image) continue;
     const urls = [...new Set([
       ...guessedTextureUrls(mat.name, modelUrl),
       ...(meshNames.get(mat) || []).flatMap(

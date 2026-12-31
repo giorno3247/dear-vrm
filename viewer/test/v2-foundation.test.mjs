@@ -913,4 +913,17 @@ test('fbx textures: guessed by material name (VRChat .mat colour)', async () => 
   assert.ok(body.color.r < 0.75, `color ${body.color.r}`);
   assert.ok(body.specular.r < 0.1, `specular ${body.specular.r}`);
   assert.equal(other.map, null);
+  // A map whose image never loaded (YUI Material.001 referencing
+  // a texture that is not beside the model) is guessed for too,
+  // by mesh name, instead of pruning to grey.
+  const cuff = new THREE.MeshPhongMaterial({ name: 'Material.002', color: 0xcccccc });
+  cuff.map = new THREE.Texture(); // image-less: load failed
+  const cuffMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), cuff);
+  cuffMesh.name = 'Customization001';
+  const root2 = new THREE.Group();
+  root2.add(cuffMesh);
+  const filled2 = await fillGuessedTextures(root2, 'file:///m/YUI_1.fbx',
+    async (url) => (url.endsWith('tex/Customization.png') ? new THREE.Texture() : null));
+  assert.deepEqual(filled2, ['Material.002']);
+  assert.ok(cuff.map);
 });
