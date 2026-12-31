@@ -183,3 +183,46 @@ export function pruneUnloadedTextures(root) {
   });
   return { pruned, materials };
 }
+
+// A re-export can lose textures entirely instead of referencing
+// missing files: Blender's FBX exporter only follows Principled
+// BSDF node trees, so materials wired image -> Material Output
+// (nanachi export2.blend) export with no texture references at
+// all, diffuse 0.8 grey and default shininess. Nothing fails to
+// load, so the missing-texture path above never fires and the
+// model renders plain white with no notice. Detect that shape
+// (several materials, none textured, most of them neutral light
+// grey) and fall back to shaded grey instead of white; the
+// caller logs/notifies. A single grey material stays untouched:
+// that can be an intentional untextured model.
+export function tameTexturelessFbxMaterials(root) {
+  const mats = [];
+  const seen = new Set();
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    for (const mat of (Array.isArray(o.material) ? o.material : [o.material])) {
+      if (mat && !seen.has(mat)) { seen.add(mat); mats.push(mat); }
+    }
+  });
+  const isGrey = (mat) => {
+    const c = mat.color;
+    if (!c) return false;
+    const max = Math.max(c.r, c.g, c.b);
+    const min = Math.min(c.r, c.g, c.b);
+    return min > 0.6 && max - min < 0.03;
+  };
+  const textured = mats.some((m) => m.map || m.alphaMap || m.emissiveMap);
+  const grey = mats.filter(isGrey);
+  if (textured || mats.length < 3 || grey.length < mats.length * 0.75) {
+    return { materials: [] };
+  }
+  for (const mat of grey) {
+    // Same diffuse scaling as the missing-texture fallback, and
+    // no specular: default shininess under these lights clips
+    // 0.8 grey to featureless white.
+    mat.color.multiplyScalar(0.55);
+    if (mat.specular) mat.specular.setRGB(0, 0, 0);
+    mat.needsUpdate = true;
+  }
+  return { materials: grey.map((m) => m.name || '(unnamed)') };
+}

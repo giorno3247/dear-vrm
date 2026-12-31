@@ -675,7 +675,7 @@ test('generic adapter: hips sway not amplified by FBX armature scale', () => {
     `hips ${before} -> ${after}`);
 });
 
-import { textureCandidateUrls, pruneUnloadedTextures, normalizeFbxMaterials } from '../src/fbx-textures.js';
+import { textureCandidateUrls, pruneUnloadedTextures, normalizeFbxMaterials, tameTexturelessFbxMaterials } from '../src/fbx-textures.js';
 
 test('fbx materials: matte specular wash tamed, alpha-only map reused', () => {
   // Blender matte export (nanachi): specular 0xcccccc, shininess 0
@@ -844,4 +844,34 @@ test('generic sway: off unless requested (PMX keeps Bullet)', () => {
   const adapter = createGenericHumanoid(scene, 'model.pmx');
   assert.equal(adapter.springBoneManager, null);
   assert.deepEqual(adapter.swayBoneNames, []);
+});
+
+test('fbx textures: textureless re-export tames white and reports', () => {
+  // Blender materials wired image -> Material Output (no
+  // Principled BSDF) export with no texture references, diffuse
+  // 0.8 grey, default shininess: plain white, no load failure.
+  const root = new THREE.Group();
+  const mats = ['body', 'hair', 'helmet', 'eye'].map((name) =>
+    new THREE.MeshPhongMaterial({
+      name, color: 0xcccccc, specular: 0xcccccc, shininess: 36,
+    }));
+  for (const m of mats) root.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), m));
+  const { materials } = tameTexturelessFbxMaterials(root);
+  assert.deepEqual(materials, ['body', 'hair', 'helmet', 'eye']);
+  for (const m of mats) {
+    assert.ok(m.color.r < 0.5 && m.color.r > 0.3, `color ${m.color.r}`);
+    assert.equal(m.specular.r, 0);
+  }
+  // Textured or single-material models are left alone.
+  const textured = new THREE.Group();
+  const withMap = new THREE.MeshPhongMaterial({ color: 0xcccccc });
+  withMap.map = new THREE.Texture();
+  textured.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), withMap));
+  assert.deepEqual(tameTexturelessFbxMaterials(textured).materials, []);
+  const single = new THREE.Group();
+  single.add(new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshPhongMaterial({ color: 0xcccccc }),
+  ));
+  assert.deepEqual(tameTexturelessFbxMaterials(single).materials, []);
 });

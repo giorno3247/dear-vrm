@@ -8,7 +8,7 @@ import { isVmdUrl, loadVmdAnimation } from './vmd.js';
 import { isPmxUrl, loadPmxModel } from './pmx-model.js';
 import { createGenericHumanoid } from './generic-model.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { createFbxTextureLoader, normalizeFbxMaterials, pruneUnloadedTextures } from './fbx-textures.js';
+import { createFbxTextureLoader, normalizeFbxMaterials, pruneUnloadedTextures, tameTexturelessFbxMaterials } from './fbx-textures.js';
 
 // Motions can be FBX (Mixamo / Blender), VRMA (VRM Animation) or
 // VMD (MMD motion); the file extension decides which loader runs.
@@ -585,6 +585,17 @@ async function init() {
             + ' files=[' + [...new Set(missing)].join(',') + ']',
           );
           showBubble('テクスチャが見つからないため単色で表示しています。モデルと同じ場所にテクスチャを置いてください。');
+        } else {
+          // No texture references at all (e.g. Blender materials
+          // without a Principled BSDF export textureless): not a
+          // load failure, so say so instead of showing plain white.
+          const { materials: grey } = tameTexturelessFbxMaterials(loaded);
+          if (grey.length) {
+            window.viewerConfig?.logError?.(
+              'fbx has no textures; grey materials=[' + grey.join(',') + ']',
+            );
+            showBubble('テクスチャが含まれていないため単色で表示しています。エクスポート設定を確認してください。');
+          }
         }
       } else {
         window.viewerConfig?.logError?.('fbx textures did not settle in 10s; keeping maps as-is');
