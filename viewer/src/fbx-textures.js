@@ -77,15 +77,24 @@ export function createFbxTextureLoader(manager) {
 // the Blinn specular term angle-independent, so a strong white
 // wash is added over every front-facing texel and the model looks
 // blown out / colourless even though its textures loaded fine.
-// Tame the specular only in that matte case; genuinely glossy
-// materials (shininess >= 1) keep theirs.
+// Kill the specular only in that matte case; genuinely glossy
+// materials (shininess >= 1) keep theirs. Phong also sums the
+// directional + ambient lights that MToon clamps, so matte
+// diffuse is scaled down too (same reasoning as pmx-material.js;
+// 0.7 measured against the glb export of the same model).
 //
-// Two more Blender-export quirks from the same model:
+// More Blender-export quirks from the same model:
 // - Hair/eye materials whose image feeds only the Principled
 //   Alpha socket (colour goes through nodes the FBX exporter
 //   cannot follow) arrive with an alphaMap but no map, rendering
 //   flat diffuse grey. The alpha image is the colour image, so
 //   reuse it as the map.
+// - The exporter also writes that same image as the transparent
+//   texture, so FBXLoader sets alphaMap === map. three samples
+//   alphaMap's GREEN channel as opacity, so the whole model
+//   turns ghostly translucent (skin green ~0.72, helmet ~0.34)
+//   and washes out against the desktop. Drop the alphaMap and
+//   use the map's own alpha as a cutout instead.
 // - Transparent materials (hair cards etc.) arrive FrontSide;
 //   Blender had backface culling off (the glb export is
 //   doubleSided), so single-sided cards show holes. Match it.
@@ -99,9 +108,9 @@ export function normalizeFbxMaterials(root) {
       if (!mat || seen.has(mat)) continue;
       seen.add(mat);
       let touched = false;
-      if (mat.isMeshPhongMaterial && (mat.shininess ?? 0) < 1
-          && mat.specular) {
-        mat.specular.multiplyScalar(0.08);
+      if (mat.isMeshPhongMaterial && (mat.shininess ?? 0) < 1) {
+        if (mat.specular) mat.specular.setRGB(0, 0, 0);
+        mat.color?.multiplyScalar(0.7);
         touched = true;
       }
       if (!mat.map && mat.alphaMap) {
@@ -109,7 +118,14 @@ export function normalizeFbxMaterials(root) {
         mat.map.colorSpace = THREE.SRGBColorSpace;
         touched = true;
       }
-      if (mat.transparent && mat.side === THREE.FrontSide) {
+      if (mat.alphaMap && mat.alphaMap === mat.map) {
+        mat.alphaMap = null;
+        mat.alphaTest = Math.max(mat.alphaTest ?? 0, 0.5);
+        if ((mat.opacity ?? 1) >= 1) mat.transparent = false;
+        touched = true;
+      }
+      if ((mat.transparent || (mat.alphaTest ?? 0) > 0)
+          && mat.side === THREE.FrontSide) {
         mat.side = THREE.DoubleSide;
         touched = true;
       }

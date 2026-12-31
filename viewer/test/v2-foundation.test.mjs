@@ -698,10 +698,18 @@ test('fbx materials: matte specular wash tamed, alpha-only map reused', () => {
     new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), [hair, glossy, matte]),
   );
   assert.equal(normalizeFbxMaterials(root), 2);
-  assert.ok(matte.specular.r < 0.1, `specular ${matte.specular.r}`);
+  assert.equal(matte.specular.r, 0);
   assert.equal(matte.side, THREE.DoubleSide);
-  // Colour image that only fed Alpha becomes the map too.
-  assert.equal(hair.map, hair.alphaMap);
+  // Matte diffuse scaled for the MToon-tuned lights.
+  assert.ok(matte.color.r < 0.65, `color ${matte.color.r}`);
+  // Colour image that only fed Alpha becomes the map; the same
+  // image must not stay as alphaMap (its green channel would be
+  // sampled as opacity and ghost the model).
+  assert.ok(hair.map);
+  assert.equal(hair.alphaMap, null);
+  assert.equal(hair.alphaTest, 0.5);
+  assert.equal(hair.transparent, false);
+  assert.equal(hair.side, THREE.DoubleSide);
   assert.equal(hair.map.colorSpace, THREE.SRGBColorSpace);
   // Genuinely glossy materials keep their specular and side.
   assert.ok(glossy.specular.r > 0.5);
