@@ -959,3 +959,118 @@ test('generic toon: sidecar swaps materials and restores', () => {
   // No sidecar: nothing swaps (existing display untouched).
   assert.equal(createToonToggle(root, null).count, 0);
 });
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { createRequire } from 'node:module';
+const requireCjs = createRequire(import.meta.url);
+const UnityPackage = requireCjs('../unitypackage.js');
+
+// Minimal tar writer for building .unitypackage fixtures.
+function tarEntry(name, data) {
+  const buf = Buffer.alloc(512 + Math.ceil(data.length / 512) * 512);
+  buf.write(name, 0, 100, 'utf8');
+  buf.write('0000644\0', 100, 8, 'ascii');
+  buf.write(data.length.toString(8).padStart(11, '0') + '\0', 124, 12, 'ascii');
+  buf.write('00000000000\0', 136, 12, 'ascii');
+  buf.fill(0x20, 148, 156);
+  buf.write('0', 156, 1, 'ascii');
+  buf.write('ustar\0', 257, 6, 'ascii');
+  let sum = 0;
+  for (const b of buf.subarray(0, 512)) sum += b;
+  buf.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'ascii');
+  data.copy(buf, 512);
+  return buf;
+}
+function buildUnityPackage(assets) {
+  // assets: [{guid, pathname, data:Buffer|string}]
+  const chunks = [];
+  for (const a of assets) {
+    chunks.push(tarEntry(a.guid + '/pathname', Buffer.from(a.pathname + '\n')));
+    chunks.push(tarEntry(a.guid + '/asset',
+      Buffer.isBuffer(a.data) ? a.data : Buffer.from(a.data)));
+    chunks.push(tarEntry(a.guid + '/asset.meta', Buffer.from('guid: ' + a.guid + '\n')));
+  }
+  chunks.push(Buffer.alloc(1024));
+  return zlib.gzipSync(Buffer.concat(chunks));
+}
+
+test('unitypackage: converts avatar with textures, mat and toon sidecar', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dear-vrm-up-'));
+  const pkg = path.join(dir, 'avatar.unitypackage');
+  const fbx = Buffer.concat([
+    Buffer.from('Kaydara FBX Binary  \0'),
+    Buffer.from('Customization_LIGHT.png\0'),
+    Buffer.alloc(4096, 7),
+  ]);
+  fs.writeFileSync(pkg, buildUnityPackage([
+    { guid: 'a'.repeat(32), pathname: 'Assets/Avatar/Avatar.fbx', data: fbx },
+    { guid: 'b'.repeat(32), pathname: 'Assets/Avatar/tex/Costume_LIGHT.png', data: Buffer.from('PNGDATA') },
+    { guid: 'c'.repeat(32), pathname: 'Assets/Avatar/tex/body.png', data: Buffer.from('PNG2') },
+    {
+      guid: 'd'.repeat(32), pathname: 'Assets/Avatar/Customization.mat',
+      data: '%YAML\nMaterial:\n  m_SavedProperties:\n    m_TexEnvs:\n    - _MainTex:\n        m_Texture: {fileID: 2800000, guid: ' + 'b'.repeat(32) + ', type: 3}\n'
+        + '    m_Floats:\n    - _UseShadow: 1\n    - _UseRim: 1\n    - _RimBorder: 0.75\n'
+        + '    m_Colors:\n    - _ShadowColor: {r: 0.82, g: 0.76, b: 0.85, a: 1}\n',
+    },
+    {
+      guid: 'e'.repeat(32), pathname: 'Assets/Avatar/Avatar.prefab',
+      data: '%YAML\n--- !u!1 &100\nGameObject:\n  m_Name: Stocking\n'
+        + '--- !u!23 &200\nMeshRenderer:\n  m_GameObject: {fileID: 100}\n'
+        + '  m_Materials:\n  - {fileID: 2100000, guid: ' + 'd'.repeat(32) + ', type: 2}\n',
+    },
+  ]));
+  const cache = path.join(dir, 'cache');
+  const first = UnityPackage.resolveUnityPackage(pkg, cache);
+  assert.equal(first.converted, true);
+  assert.match(first.modelPath, /Avatar\.fbx$/);
+  const outDir = path.dirname(first.modelPath);
+  // Texture placed under its own name, the material name, the
+  // mesh name and the FBX-referenced (mismatched) name.
+  for (const name of ['Costume_LIGHT.png', 'Customization.png', 'Stocking.png', 'Customization_LIGHT.png']) {
+    assert.ok(fs.existsSync(path.join(outDir, 'tex', name)), name);
+    assert.ok(fs.existsSync(path.join(outDir, 'Avatar.fbm', name)), name);
+  }
+  const sidecar = JSON.parse(fs.readFileSync(path.join(outDir, 'dear-vrm-toon.json'), 'utf8'));
+  assert.equal(sidecar.materials.Customization.useShadow, 1);
+  assert.deepEqual(sidecar.materials.Customization.shadowColor, [0.82, 0.76, 0.85]);
+  assert.equal(sidecar.meshes.Stocking, 'Customization');
+  // Second resolve reuses the cache.
+  const second = UnityPackage.resolveUnityPackage(pkg, cache);
+  assert.equal(second.converted, false);
+  assert.equal(second.modelPath, first.modelPath);
+});
+
+test('unitypackage: honest errors for missing or ambiguous models', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dear-vrm-up-'));
+  const noModel = path.join(dir, 'empty.unitypackage');
+  fs.writeFileSync(noModel, buildUnityPackage([
+    { guid: 'a'.repeat(32), pathname: 'Assets/readme.txt', data: 'hello' },
+  ]));
+  assert.throws(
+    () => UnityPackage.resolveUnityPackage(noModel, path.join(dir, 'c1')),
+    /人型モデル/);
+  const twoModels = path.join(dir, 'two.unitypackage');
+  fs.writeFileSync(twoModels, buildUnityPackage([
+    { guid: 'a'.repeat(32), pathname: 'Assets/Alice.fbx', data: Buffer.alloc(5000, 1) },
+    { guid: 'b'.repeat(32), pathname: 'Assets/Bob.fbx', data: Buffer.alloc(4900, 2) },
+  ]));
+  assert.throws(
+    () => UnityPackage.resolveUnityPackage(twoModels, path.join(dir, 'c2')),
+    /複数/);
+  const broken = path.join(dir, 'broken.unitypackage');
+  fs.writeFileSync(broken, Buffer.from('not a gzip'));
+  assert.throws(
+    () => UnityPackage.resolveUnityPackage(broken, path.join(dir, 'c3')),
+    /展開できません/);
+  // Android variant does not count as a rival.
+  const withAndroid = path.join(dir, 'android.unitypackage');
+  fs.writeFileSync(withAndroid, buildUnityPackage([
+    { guid: 'a'.repeat(32), pathname: 'Assets/Felis.fbx', data: Buffer.alloc(5000, 1) },
+    { guid: 'b'.repeat(32), pathname: 'Assets/Felis_android.fbx', data: Buffer.alloc(4900, 2) },
+  ]));
+  const resolved = UnityPackage.resolveUnityPackage(withAndroid, path.join(dir, 'c4'));
+  assert.match(resolved.modelPath, /Felis\.fbx$/);
+});

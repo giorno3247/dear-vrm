@@ -33,6 +33,7 @@ const sittingUrl = params.get('sitting');
 const lyingUrl = params.get('lying');
 const hideUrl = params.get('hide');
 const gameModeUrl = params.get('gamemode');
+const modelNotice = params.get('modelNotice');
 const statusEl = document.getElementById('status');
 const setStatus = (text) => { statusEl.textContent = text; };
 
@@ -493,9 +494,9 @@ function applyBubblePosition() {
 }
 let toonToggle = null;
 function applyToonSetting() {
-  // Experimental lilToon-style display; only converted models
-  // with a dear-vrm-toon.json sidecar are affected.
-  try { toonToggle?.setEnabled(appSettings.genericToon === true); } catch {}
+  // lilToon-style display; only converted models with a
+  // dear-vrm-toon.json sidecar are affected. Defaults on.
+  try { toonToggle?.setEnabled(appSettings.genericToon !== false); } catch {}
 }
 function applySwaySetting() {
   // Generic glTF/FBX sway retrofit; VRM/PMX models have no
@@ -767,6 +768,7 @@ async function init() {
     });
     updateMotion();
     statusEl.style.display = 'none';
+    if (modelNotice) showBubble(modelNotice);
     if (!idleAction) applyFallbackPose(vrm);
     window.viewerConfig?.logError?.('init done idle=' + !!idleAction);
   }

@@ -15,7 +15,7 @@
   "name": "dear-vrm",
   "private": true,
   "scripts": {
-    "check": "node --check main.js && node --check settings.js && node --check vram-detection.js && node --check motion-seeding.js && node --check motion-files.js && node --check user-folders.js && node --check src/renderer.js && node --check src/mixamo.js && node --check src/vrma.js && node --check src/humanoid-bones.js && node --check src/vmd.js && node --check src/generic-model.js && node --check src/generic-sway.js && node --check src/pmx-model.js && node --check src/pmx-morphs.js && node --check src/pmx-material.js && node --check src/fbx-textures.js && node --check src/generic-toon.js",
+    "check": "node --check main.js && node --check settings.js && node --check vram-detection.js && node --check motion-seeding.js && node --check motion-files.js && node --check user-folders.js && node --check src/renderer.js && node --check src/mixamo.js && node --check src/vrma.js && node --check src/humanoid-bones.js && node --check src/vmd.js && node --check src/generic-model.js && node --check src/generic-sway.js && node --check src/pmx-model.js && node --check src/pmx-morphs.js && node --check src/pmx-material.js && node --check src/fbx-textures.js && node --check src/generic-toon.js && node --check unitypackage.js",
     "start": "electron .",
     "dist": "electron-builder --win nsis",
     "test": "node --test test/*.test.mjs"

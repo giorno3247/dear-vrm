@@ -11,6 +11,7 @@ const VramDetection = require('./vram-detection.js');
 const MotionSeeding = require('./motion-seeding.js');
 const { resolveMotionFile } = require('./motion-files.js');
 const UserFolders = require('./user-folders.js');
+const UnityPackage = require('./unitypackage.js');
 const fileUrl = (f) => { try { return pathToFileURL(f).href; } catch { return 'file:///' + String(f).replace(/\\/g, '/'); } };
 
 // Soft custom dialog instead of the native message box (its look felt
@@ -220,6 +221,35 @@ function debugLog(msg) {
   } catch {}
 }
 debugLog('start packaged=' + app.isPackaged + ' vrmPath=' + vrmPath + ' exists=' + fs.existsSync(vrmPath) + ' motionsDir=' + motionsDir);
+// .unitypackage models are converted into a cache folder under
+// userData and loaded through the ordinary FBX/glTF path. The
+// setting keeps pointing at the .unitypackage itself.
+let resolvedModelPath = vrmPath;
+let modelNotice = '';
+function resolveModelPath() {
+  resolvedModelPath = vrmPath;
+  modelNotice = '';
+  if (!/\.unitypackage$/i.test(vrmPath)) return;
+  try {
+    const cacheRoot = path.join(
+      app.isPackaged ? app.getPath('userData') : __dirname,
+      'cache', 'unitypackage');
+    const result = UnityPackage.resolveUnityPackage(
+      vrmPath, cacheRoot, (m) => debugLog(m));
+    resolvedModelPath = result.modelPath;
+    debugLog('unitypackage model=' + vrmPath + ' resolved=' + resolvedModelPath
+      + ' converted=' + result.converted);
+    if (result.converted) {
+      modelNotice = 'VRChatアバターを変換して読み込みました。';
+    }
+  } catch (e) {
+    debugLog('unitypackage conversion failed path=' + vrmPath
+      + ' err=' + (e && e.message));
+    resolvedModelPath = defaultVrm;
+    modelNotice = 'unitypackageを変換できませんでした（'
+      + (e && e.message) + '）。既定モデルで表示しています。';
+  }
+}
 ipcMain.on('log:error', (_e, msg) => debugLog('renderer: ' + String(msg).slice(0, 500)));
 
 let win = null;
@@ -262,8 +292,10 @@ const DEFAULT_SETTINGS = {
   fps: 45,
   // Guessed sway for generic glTF/FBX models (no authored physics).
   genericSway: true,
-  // Experimental lilToon-style display for converted models.
-  genericToon: false,
+  // lilToon-style display; only models carrying a
+  // dear-vrm-toon.json sidecar (converted VRChat avatars) are
+  // affected, so it defaults on.
+  genericToon: true,
   perchLoungeOffset: 110,
   windowSize: 'medium',
   shadow: true,
@@ -336,6 +368,14 @@ function loadSettings() {
       Array.isArray(raw.pttKeys) ? raw.pttKeys : null, raw.pttKey);
     // Existing users updating: do not show the first-run welcome.
     if (!('welcomeShown' in raw)) { settings.welcomeShown = true; saveSettings(); }
+    // Toon display shipped as an opt-in prototype; from v2.0 it
+    // defaults on for converted avatars. Flip once, then respect
+    // whatever the user chooses in settings.
+    if (!raw.toonDefaultMigrated) {
+      settings.genericToon = true;
+      settings.toonDefaultMigrated = true;
+      saveSettings();
+    }
   } catch {
     // First run: write defaults so settings.json exists to edit/inspect.
     settings = { ...DEFAULT_SETTINGS };
@@ -607,7 +647,7 @@ ipcMain.handle('model:toon-sidecar', () => {
   // dear-vrm-toon.json beside the current model file, written
   // by the unitypackage converter. Null when absent/invalid.
   try {
-    const p = settings.vrmPath;
+    const p = resolvedModelPath || settings.vrmPath;
     if (!p) return null;
     const sidecar = path.join(path.dirname(p), 'dear-vrm-toon.json');
     const data = JSON.parse(fs.readFileSync(sidecar, 'utf8'));
@@ -766,11 +806,11 @@ ipcMain.handle('settings:pick-game-exe', async () => {
   return { name: path.basename(full, path.extname(full)), exe: path.basename(full) };
 });
 ipcMain.handle('settings:pick-vrm', async () => {
-  const r = await dialog.showOpenDialog({ title: 'モデルを選ぶ', properties: ['openFile'], filters: [{ name: 'モデル', extensions: ['vrm', 'pmx', 'glb', 'gltf', 'fbx'] }, { name: 'すべてのファイル', extensions: ['*'] }] });
+  const r = await dialog.showOpenDialog({ title: 'モデルを選ぶ', properties: ['openFile'], filters: [{ name: 'モデル', extensions: ['vrm', 'pmx', 'glb', 'gltf', 'fbx', 'unitypackage'] }, { name: 'すべてのファイル', extensions: ['*'] }] });
   return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
 });
 async function pickCharacter() {
-  const r = await dialog.showOpenDialog({ title: 'モデルを選ぶ', properties: ['openFile'], filters: [{ name: 'モデル', extensions: ['vrm', 'pmx', 'glb', 'gltf', 'fbx'] }, { name: 'すべてのファイル', extensions: ['*'] }] });
+  const r = await dialog.showOpenDialog({ title: 'モデルを選ぶ', properties: ['openFile'], filters: [{ name: 'モデル', extensions: ['vrm', 'pmx', 'glb', 'gltf', 'fbx', 'unitypackage'] }, { name: 'すべてのファイル', extensions: ['*'] }] });
   if (!r.canceled && r.filePaths[0]) {
     applySettings({ vrmPath: r.filePaths[0], vroidModelId: '' });
     restartApp();
@@ -1829,8 +1869,10 @@ function createWindow() {
     const f = resolveMotionFile(motionsDir, ['Reaction' + String(i).padStart(2, '0')]);
     if (f) reactionUrls.push(fileUrl(f));
   }
+  resolveModelPath();
   const query = new URLSearchParams({
-    vrm: fileUrl(vrmPath),
+    vrm: fileUrl(resolvedModelPath),
+    modelNotice,
     motion: fileUrl(motionPath),
     idles: idleUrls.join('|'),
     hanging: fileUrl(hangingMotionPath),

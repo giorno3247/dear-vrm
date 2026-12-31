@@ -108,7 +108,7 @@ async function load() {
   $('muted').checked = !!s.muted;
   $('chatbar-visible').checked = s.chatbarVisible !== false;
   $('generic-sway').checked = s.genericSway !== false;
-  $('generic-toon').checked = s.genericToon === true;
+  $('generic-toon').checked = s.genericToon !== false;
   document.querySelectorAll('input[name="windowSize"]').forEach((r) => { r.checked = r.value === (s.windowSize || 'medium'); });
   $('font-path').value = s.fontPath || '';
   $('vroid-client-id').value = s.vroidClientId || '';
