@@ -898,7 +898,9 @@ test('fbx textures: guessed by material name (VRChat .mat colour)', async () => 
     .includes('file:///m/tex/Body_Base.png'));
   assert.deepEqual(guessedTextureUrls('Material.005', 'file:///m/x.fbx'), []);
   const root = new THREE.Group();
-  const body = new THREE.MeshPhongMaterial({ name: 'Body', color: 0xcccccc });
+  const body = new THREE.MeshPhongMaterial({
+    name: 'Body', color: 0xcccccc, specular: 0xcccccc, shininess: 36,
+  });
   const other = new THREE.MeshPhongMaterial({ name: 'Material.001', color: 0xcccccc });
   root.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), body));
   root.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), other));
@@ -906,6 +908,9 @@ test('fbx textures: guessed by material name (VRChat .mat colour)', async () => 
     async (url) => (url.endsWith('tex/Body_Base.png') ? new THREE.Texture() : null));
   assert.deepEqual(filled, ['Body']);
   assert.ok(body.map);
-  assert.equal(body.color.r, 1);
+  // Diffuse scaled for the scene lights, and Blender's default
+  // Phong specular tamed so the costume does not turn silver.
+  assert.ok(body.color.r < 0.75, `color ${body.color.r}`);
+  assert.ok(body.specular.r < 0.1, `specular ${body.specular.r}`);
   assert.equal(other.map, null);
 });

@@ -295,8 +295,18 @@ export async function fillGuessedTextures(root, modelUrl, loadTexture) {
         tex.colorSpace = THREE.SRGBColorSpace;
         mat.map = tex;
         // Diffuse grey would tint the texture; Unity .mat colour
-        // is usually white over the main texture.
-        mat.color?.setRGB(1, 1, 1);
+        // is usually white over the main texture. Scale it for
+        // the MToon-tuned lights like the matte path above, or
+        // light textures clip to white.
+        mat.color?.setRGB(0.7, 0.7, 0.7);
+        // These materials come from Unity .mat files (lilToon),
+        // but the FBX carries Blender's default Phong specular
+        // (0xcccccc, shininess 36), which is not authored gloss:
+        // under the scene lights the body/costume turned metallic
+        // silver (YUI). Tame it to a hint of sheen.
+        if (mat.isMeshPhongMaterial && mat.specular) {
+          mat.specular.multiplyScalar(0.08);
+        }
         mat.needsUpdate = true;
         filled.push(mat.name);
         break;
