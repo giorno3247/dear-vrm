@@ -260,6 +260,8 @@ const DEFAULT_SETTINGS = {
   perchSitOffset: 255,
   cameraAdjust: false,
   fps: 45,
+  // Guessed sway for generic glTF/FBX models (no authored physics).
+  genericSway: true,
   perchLoungeOffset: 110,
   windowSize: 'medium',
   shadow: true,
@@ -732,7 +734,7 @@ ipcMain.handle('settings:save', (_event, patch) => {
       .filter((g) => g && typeof g.exe === 'string' && g.exe.trim())
       .map((g) => ({ name: String(g.name || g.exe).trim(), exe: g.exe.trim() }));
   }
-  for (const key of ['avatarVisible', 'clickThrough', 'fureaiMode', 'webSearch', 'chatbarVisible', 'shadow', 'alwaysOnTop', 'muted']) {
+  for (const key of ['avatarVisible', 'clickThrough', 'fureaiMode', 'webSearch', 'chatbarVisible', 'shadow', 'alwaysOnTop', 'muted', 'genericSway']) {
     if (typeof patch?.[key] === 'boolean') clean[key] = patch[key];
   }
   const vrmChanged = typeof clean.vrmPath === 'string' && clean.vrmPath !== settings.vrmPath;

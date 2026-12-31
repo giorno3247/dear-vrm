@@ -107,6 +107,7 @@ async function load() {
   $('always-on-top').checked = s.alwaysOnTop !== false;
   $('muted').checked = !!s.muted;
   $('chatbar-visible').checked = s.chatbarVisible !== false;
+  $('generic-sway').checked = s.genericSway !== false;
   document.querySelectorAll('input[name="windowSize"]').forEach((r) => { r.checked = r.value === (s.windowSize || 'medium'); });
   $('font-path').value = s.fontPath || '';
   $('vroid-client-id').value = s.vroidClientId || '';
@@ -227,6 +228,7 @@ $('save').addEventListener('click', async () => {
     alwaysOnTop: $('always-on-top').checked,
     muted: $('muted').checked,
     chatbarVisible: $('chatbar-visible').checked,
+    genericSway: $('generic-sway').checked,
     windowSize: document.querySelector('input[name="windowSize"]:checked')?.value || 'medium',
     fontPath: $('font-path').value,
     vroidClientId: $('vroid-client-id').value,

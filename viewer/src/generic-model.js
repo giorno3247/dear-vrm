@@ -20,8 +20,9 @@
 //   delta. Hips translation transfers as a scaled offset.
 // - expressionManager drives the model's morph targets / shape
 //   keys by name (PMX morphs, glTF aa/blink/...; see pmx-morphs.js)
-//   when present, else null. lookAt / springBoneManager are null;
-//   the renderer guards every use with ?. / try-catch.
+//   when present, else null. lookAt is null; springBoneManager is
+//   a guessed sway retrofit for glTF/FBX (generic-sway.js) when
+//   options.sway is set, else null (PMX has Bullet physics).
 //
 // Construction throws a user-facing Error when the model is not a
 // recognizable humanoid (see humanoid-bones.js), so the caller can
@@ -31,6 +32,7 @@ import {
   HUMANOID_PARENT, detectHumanoid, humanoidErrorMessage,
 } from './humanoid-bones.js';
 import { createMorphExpressionManager } from './pmx-morphs.js';
+import { createGenericSway } from './generic-sway.js';
 
 // Wrap a generic model so it stands in Dear VRM's canonical frame:
 // Y up, facing +Z, feet at y=0, hips over the origin, and roughly
@@ -92,7 +94,7 @@ function normalizeGenericScene(scene, realBones) {
 }
 
 export function createGenericHumanoid(
-  scene, fileLabel, { unitScale = 1, normalize = false } = {},
+  scene, fileLabel, { unitScale = 1, normalize = false, sway = false } = {},
 ) {
   const bonesByName = new Map();
   scene.traverse((o) => {
@@ -305,9 +307,10 @@ export function createGenericHumanoid(
   proxies.hips.position.copy(hipsRestWorld).multiplyScalar(unitScale);
   const proxyHipsRestPosition = proxies.hips.position.clone();
 
+  let genericSway = null;
   const worldQ = new THREE.Quaternion();
   const parentWorldQ = new THREE.Quaternion();
-  function update() {
+  function update(delta) {
     for (const e of intermediateRest) {
       e.bone.quaternion.copy(e.quaternion);
       e.bone.position.copy(e.position);
@@ -363,6 +366,11 @@ export function createGenericHumanoid(
       realBones.hips.position.copy(hipsRestPosition);
       if (spineBranch) spineBranch.position.copy(spineRestPosition);
     }
+    // Sway runs after the humanoid transfer so chains react to the
+    // final torso/head pose of this frame.
+    if (genericSway) {
+      try { genericSway.update(delta); } catch { genericSway = null; }
+    }
   }
 
   if (normalize) {
@@ -397,6 +405,16 @@ export function createGenericHumanoid(
   const expressionManager = morphMeshes.length
     ? createMorphExpressionManager(morphMeshes) : null;
 
+  // Sway retrofit (glTF/FBX only; PMX passes sway:false and keeps
+  // its Bullet physics). Built after the grounding pose above so
+  // joint rest state matches the posed model. A guess failure must
+  // never break model loading.
+  if (sway) {
+    try {
+      genericSway = createGenericSway(scene, mappedSet, realBones);
+    } catch { genericSway = null; }
+  }
+
   return {
     scene,
     humanoid: {
@@ -412,7 +430,10 @@ export function createGenericHumanoid(
     expressionManager: expressionManager?._mapped.length
       ? expressionManager : null,
     lookAt: null,
-    springBoneManager: null,
+    springBoneManager: genericSway?.manager || null,
+    swayBoneNames: genericSway?.names || [],
+    swayChainCount: genericSway?.chainCount || 0,
+    setSwayEnabled: (on) => genericSway?.setEnabled(on),
     meta: { metaVersion: '1', generic: true, scheme: detection.scheme },
     detection,
     update,

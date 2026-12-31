@@ -490,8 +490,13 @@ function applyBubblePosition() {
   bubble.classList.toggle('bubble-bottom-alone', bubbleBottom && chatTop);
   bubble.classList.toggle('bubble-below-chat', !bubbleBottom && chatTop);
 }
+function applySwaySetting() {
+  // Generic glTF/FBX sway retrofit; VRM/PMX models have no
+  // setSwayEnabled and keep their authored physics.
+  try { currentVrm?.setSwayEnabled?.(appSettings.genericSway !== false); } catch {}
+}
 window.viewerConfig?.getSettings?.().then((s) => {
-  if (s) { appSettings = s; applyBubblePosition(); applyChatbar(); applyBrightness(); applyShadow(); applyFont(); controls.enabled = !!s.cameraAdjust; }
+  if (s) { appSettings = s; applyBubblePosition(); applyChatbar(); applyBrightness(); applyShadow(); applyFont(); applySwaySetting(); controls.enabled = !!s.cameraAdjust; }
 }).catch(() => {});
 window.viewerConfig?.onSettingsChanged?.((s) => {
   const wasGame = appSettings.gameModeActive;
@@ -501,6 +506,7 @@ window.viewerConfig?.onSettingsChanged?.((s) => {
   applyBrightness();
   applyShadow();
   applyFont();
+  applySwaySetting();
   controls.enabled = !!s.cameraAdjust && !draggingAvatar;
   if (s.gameModeActive && !wasGame) {
     idleVariantAction = null;
@@ -583,7 +589,7 @@ async function init() {
     } else {
       loaded = (await new GLTFLoader().loadAsync(vrmUrl)).scene;
     }
-    vrm = createGenericHumanoid(loaded, label, { normalize: true });
+    vrm = createGenericHumanoid(loaded, label, { normalize: true, sway: true });
   } else {
     const loader = new GLTFLoader();
     loader.register((parser) => new VRMLoaderPlugin(parser));
@@ -595,6 +601,16 @@ async function init() {
     VRMUtils.rotateVRM0(vrm);
   }
   currentVrm = vrm;
+  applySwaySetting();
+  if (vrm.swayBoneNames?.length) {
+    const shown = vrm.swayBoneNames.slice(0, 60).join(',');
+    window.viewerConfig?.logError?.(
+      'generic sway chains=' + vrm.swayChainCount
+      + ' joints=' + vrm.swayBoneNames.length
+      + ' bones=[' + shown
+      + (vrm.swayBoneNames.length > 60 ? ',...' : '') + ']',
+    );
+  }
   vrm.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   scene.add(vrm.scene);
   window.viewerConfig?.logError?.('vrm loaded metaVersion=' + (vrm.meta?.metaVersion) + ' scene children=' + vrm.scene.children.length);

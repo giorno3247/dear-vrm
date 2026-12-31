@@ -716,3 +716,55 @@ test('fbx textures: missing external maps prune to diffuse, not black', () => {
   assert.equal(present.map, loadedMap);
   assert.equal(present.color.r, 1);
 });
+
+test('generic sway: guesses hair/skirt chains, excludes eyes and limbs', () => {
+  const { scene, bones } = buildGenericScene();
+  const add = (name, parent, pos) => {
+    const b = new THREE.Bone();
+    b.name = name;
+    b.position.fromArray(pos);
+    parent.add(b);
+    return b;
+  };
+  // Hair chain off the head, skirt chain off the hips, tail off hips.
+  const hair1 = add('hair_01', bones.Head, [0, 0.1, -0.05]);
+  const hair2 = add('hair_02', hair1, [0, -0.15, -0.02]);
+  add('hair_03', hair2, [0, -0.15, 0]);
+  const skirt1 = add('skirt_01', bones.Hips, [0.1, -0.05, 0]);
+  add('skirt_02', skirt1, [0.02, -0.2, 0]);
+  // Must not sway: eye, bust, weapon in hand area, arm decoration.
+  add('eye_L', bones.Head, [0.03, 0.05, 0.08]);
+  add('bust_L', bones.Chest, [0.08, 0, 0.1]);
+  add('sleeve_01', bones.LeftLowerArm, [0.1, 0, 0]);
+  const adapter = createGenericHumanoid(scene, 'model.glb', { sway: true });
+  assert.deepEqual(
+    [...adapter.swayBoneNames].sort(),
+    ['hair_01', 'hair_02', 'hair_03', 'skirt_01', 'skirt_02'],
+  );
+  assert.ok(adapter.springBoneManager);
+  // Turn the head; hair should lag instead of following rigidly.
+  adapter.humanoid.getNormalizedBoneNode('head').rotation.y = 0.8;
+  let hairAngle = 0;
+  for (let i = 0; i < 30; i++) {
+    adapter.update(1 / 45);
+    hairAngle = Math.max(
+      hairAngle, hair2.quaternion.angleTo(new THREE.Quaternion()));
+  }
+  assert.ok(hairAngle > 0.01, `hair angle ${hairAngle}`);
+  // Disabling restores rest rotations live.
+  adapter.setSwayEnabled(false);
+  assert.ok(hair1.quaternion.angleTo(new THREE.Quaternion()) < 1e-6);
+  adapter.update(1 / 45);
+  assert.ok(hair1.quaternion.angleTo(new THREE.Quaternion()) < 1e-6);
+});
+
+test('generic sway: off unless requested (PMX keeps Bullet)', () => {
+  const { scene, bones } = buildGenericScene();
+  const hair = new THREE.Bone();
+  hair.name = 'hair_01';
+  hair.position.set(0, 0.1, -0.05);
+  bones.Head.add(hair);
+  const adapter = createGenericHumanoid(scene, 'model.pmx');
+  assert.equal(adapter.springBoneManager, null);
+  assert.deepEqual(adapter.swayBoneNames, []);
+});
