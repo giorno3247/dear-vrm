@@ -113,6 +113,13 @@ export function normalizeFbxMaterials(root) {
         mat.color?.multiplyScalar(0.7);
         touched = true;
       }
+      // Some exports (YUI Material.001) carry a map but diffuse
+      // black, which multiplies the texture to pitch black.
+      if (mat.map && mat.color
+          && Math.max(mat.color.r, mat.color.g, mat.color.b) < 0.02) {
+        mat.color.setRGB(1, 1, 1);
+        touched = true;
+      }
       if (!mat.map && mat.alphaMap) {
         mat.map = mat.alphaMap;
         mat.map.colorSpace = THREE.SRGBColorSpace;
@@ -225,4 +232,76 @@ export function tameTexturelessFbxMaterials(root) {
     mat.needsUpdate = true;
   }
   return { materials: grey.map((m) => m.name || '(unnamed)') };
+}
+
+// VRChat avatar FBX files often carry no texture references at
+// all: the colour lives in Unity .mat materials, which do not
+// survive into the FBX (Felis.fbx materials Body/Hair/Cloth with
+// no maps, textures Body_Base.png etc. beside the model). When a
+// material has no map, guess texture file names from the material
+// name under tex/ and textures/; the caller tries each candidate
+// and keeps the first that loads. A wrong guess simply 404s.
+export function guessedTextureUrls(materialName, modelUrl) {
+  const raw = String(materialName || '').trim();
+  if (!raw || /^material(\.\d+)?$/i.test(raw)) return [];
+  const stems = new Set([raw]);
+  // 'hair_1' -> 'hair', 'Body_Android' -> 'Body'
+  stems.add(raw.replace(/_\d+$/, ''));
+  stems.add(raw.replace(/_(android|quest|pc)$/i, ''));
+  const dir = String(modelUrl || '').replace(/[^/]+$/, '');
+  const urls = [];
+  for (const stem of stems) {
+    for (const suffix of ['', '_Base', '_base', '_Main', '_Color', '_Diffuse']) {
+      for (const ext of ['.png', '.jpg']) {
+        for (const sub of ['tex/', 'textures/', '']) {
+          urls.push(dir + sub + stem + suffix + ext);
+        }
+      }
+    }
+  }
+  return [...new Set(urls)];
+}
+
+// Try guessed textures for every untextured material. loadTexture
+// is (url) => Promise<Texture|null>; injected so this stays
+// testable without a DOM. Returns names of materials filled in.
+export async function fillGuessedTextures(root, modelUrl, loadTexture) {
+  const mats = [];
+  const meshNames = new Map();
+  const seen = new Set();
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    for (const mat of (Array.isArray(o.material) ? o.material : [o.material])) {
+      if (!mat) continue;
+      if (!seen.has(mat)) { seen.add(mat); mats.push(mat); }
+      // Blender-default material names ('Material.005') carry no
+      // hint, but the mesh name often does (YUI: mesh 'head' with
+      // head.png, mesh 'body' with body.png).
+      if (!meshNames.has(mat)) meshNames.set(mat, []);
+      meshNames.get(mat).push(o.name);
+    }
+  });
+  const filled = [];
+  for (const mat of mats) {
+    if (mat.map) continue;
+    const urls = [...new Set([
+      ...guessedTextureUrls(mat.name, modelUrl),
+      ...(meshNames.get(mat) || []).flatMap(
+        (n) => guessedTextureUrls(String(n).replace(/\d+$/, ''), modelUrl)),
+    ])];
+    for (const url of urls) {
+      const tex = await loadTexture(url);
+      if (tex) {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        mat.map = tex;
+        // Diffuse grey would tint the texture; Unity .mat colour
+        // is usually white over the main texture.
+        mat.color?.setRGB(1, 1, 1);
+        mat.needsUpdate = true;
+        filled.push(mat.name);
+        break;
+      }
+    }
+  }
+  return filled;
 }

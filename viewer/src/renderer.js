@@ -8,7 +8,7 @@ import { isVmdUrl, loadVmdAnimation } from './vmd.js';
 import { isPmxUrl, loadPmxModel } from './pmx-model.js';
 import { createGenericHumanoid } from './generic-model.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { createFbxTextureLoader, normalizeFbxMaterials, pruneUnloadedTextures, tameTexturelessFbxMaterials } from './fbx-textures.js';
+import { createFbxTextureLoader, fillGuessedTextures, normalizeFbxMaterials, pruneUnloadedTextures, tameTexturelessFbxMaterials } from './fbx-textures.js';
 
 // Motions can be FBX (Mixamo / Blender), VRMA (VRM Animation) or
 // VMD (MMD motion); the file extension decides which loader runs.
@@ -575,6 +575,15 @@ async function init() {
         new Promise((resolve) => { setTimeout(() => resolve(false), 10000); }),
       ]);
       if (didSettle) {
+        // VRChat avatar FBX: colour lives in Unity .mat files, so
+        // materials arrive map-less while textures sit in tex/.
+        // Guess by material name before giving up to grey.
+        const guessed = await fillGuessedTextures(loaded, vrmUrl, (url) =>
+          new THREE.TextureLoader().loadAsync(url).catch(() => null));
+        if (guessed.length) {
+          window.viewerConfig?.logError?.(
+            'fbx guessed textures materials=[' + guessed.join(',') + ']');
+        }
         const { pruned, materials } = pruneUnloadedTextures(loaded);
         if (pruned) {
           const missing = textureLoader.failedUrls

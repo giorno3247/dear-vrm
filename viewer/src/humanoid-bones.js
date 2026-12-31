@@ -359,9 +359,42 @@ const jpRomajiMap = scheme(
   },
 );
 
+// VRChat avatar rigs: Unity Humanoid part names with the side as a
+// bare suffix ('UpperArmL', 'HandR'), sometimes snake_case
+// ('Upper_armR', 'index_proximalL'). Found in Felis / YUI
+// .unitypackage exports; centre bones keep Unity names.
+const vrcSuffixMap = scheme(
+  {
+    Hips: 'hips', Spine: 'spine', Chest: 'chest',
+    UpperChest: 'upperChest', Neck: 'neck', Head: 'head',
+  },
+  { L: 'left', R: 'right' },
+  (s) => {
+    const m = {};
+    for (const part of ['Shoulder', 'UpperArm', 'LowerArm', 'Hand',
+      'UpperLeg', 'LowerLeg', 'Foot', 'Toes']) {
+      m[part + s] = part;
+    }
+    for (const [src, dst] of [['Upper_arm', 'UpperArm'],
+      ['Lower_arm', 'LowerArm'], ['Upper_leg', 'UpperLeg'],
+      ['Lower_leg', 'LowerLeg']]) {
+      m[src + s] = dst;
+    }
+    for (const f of FINGERS) {
+      for (const j of FINGER_JOINTS) m[`${f}${j}${s}`] = f + j;
+      const lower = f.toLowerCase();
+      for (const j of FINGER_JOINTS) {
+        m[`${lower}_${j.toLowerCase()}${s}`] = f + j;
+      }
+    }
+    return m;
+  },
+);
+
 export const BONE_NAME_SCHEMES = {
   mixamo: mixamoMap,
   unity: unityMap,
+  vrcSuffix: vrcSuffixMap,
   unreal: unrealMap,
   vrmStandard: vrmStandardMap,
   normalized: normalizedMap,
@@ -374,7 +407,8 @@ export const BONE_NAME_SCHEMES = {
 // collision; collisions are same-meaning names (e.g. 'head'), so the
 // winner does not matter.
 export const BONE_NAME_MAP = Object.assign(
-  {}, mixamoMap, unityMap, unrealMap, vrmStandardMap, normalizedMap, mmdMap,
+  {}, mixamoMap, unityMap, vrcSuffixMap, unrealMap, vrmStandardMap,
+  normalizedMap, mmdMap,
 );
 
 // Sketchfab's glTF exporter appends a global node index to every

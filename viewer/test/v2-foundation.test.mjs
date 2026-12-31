@@ -675,7 +675,7 @@ test('generic adapter: hips sway not amplified by FBX armature scale', () => {
     `hips ${before} -> ${after}`);
 });
 
-import { textureCandidateUrls, pruneUnloadedTextures, normalizeFbxMaterials, tameTexturelessFbxMaterials } from '../src/fbx-textures.js';
+import { textureCandidateUrls, pruneUnloadedTextures, normalizeFbxMaterials, tameTexturelessFbxMaterials, guessedTextureUrls, fillGuessedTextures } from '../src/fbx-textures.js';
 
 test('fbx materials: matte specular wash tamed, alpha-only map reused', () => {
   // Blender matte export (nanachi): specular 0xcccccc, shininess 0
@@ -874,4 +874,38 @@ test('fbx textures: textureless re-export tames white and reports', () => {
     new THREE.MeshPhongMaterial({ color: 0xcccccc }),
   ));
   assert.deepEqual(tameTexturelessFbxMaterials(single).materials, []);
+});
+
+test('detectHumanoid accepts VRChat suffix rigs (Felis/YUI)', () => {
+  const felis = [
+    'Hips', 'Spine', 'Chest', 'Neck', 'Head',
+    'ShoulderL', 'UpperArmL', 'LowerArmL', 'HandL',
+    'ShoulderR', 'UpperArmR', 'LowerArmR', 'HandR',
+    'UpperLegL', 'LowerLegL', 'FootL', 'ToesL',
+    'UpperLegR', 'LowerLegR', 'FootR', 'ToesR',
+    'IndexProximalL', 'ThumbDistalR',
+  ];
+  const d = detectHumanoid(felis);
+  assert.equal(d.ok, true);
+  assert.equal(d.scheme, 'vrcSuffix');
+  assert.equal(mapBoneName('Upper_armR'), 'rightUpperArm'); // YUI
+  assert.equal(mapBoneName('Upper_legL'), 'leftUpperLeg');
+  assert.equal(mapBoneName('index_proximalR'), 'rightIndexProximal');
+});
+
+test('fbx textures: guessed by material name (VRChat .mat colour)', async () => {
+  assert.ok(guessedTextureUrls('Body', 'file:///m/Felis.fbx')
+    .includes('file:///m/tex/Body_Base.png'));
+  assert.deepEqual(guessedTextureUrls('Material.005', 'file:///m/x.fbx'), []);
+  const root = new THREE.Group();
+  const body = new THREE.MeshPhongMaterial({ name: 'Body', color: 0xcccccc });
+  const other = new THREE.MeshPhongMaterial({ name: 'Material.001', color: 0xcccccc });
+  root.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), body));
+  root.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), other));
+  const filled = await fillGuessedTextures(root, 'file:///m/Felis.fbx',
+    async (url) => (url.endsWith('tex/Body_Base.png') ? new THREE.Texture() : null));
+  assert.deepEqual(filled, ['Body']);
+  assert.ok(body.map);
+  assert.equal(body.color.r, 1);
+  assert.equal(other.map, null);
 });
